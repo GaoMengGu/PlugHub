@@ -394,8 +394,7 @@ namespace PlugHub.Manager
 
         private TabItem BuildAboutTab()
         {
-            var pendingOperationCount = _packageRepositoryService.ListPendingOperations(BaseDirectory())
-                .Count(operation => !string.Equals(operation.Operation, "restart", StringComparison.OrdinalIgnoreCase));
+            var pendingOperationCount = PendingBlockingPackageOperationCount();
             var root = new Grid { Margin = new Thickness(8) };
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4, GridUnitType.Star) });
             root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6, GridUnitType.Star) });
@@ -459,7 +458,7 @@ namespace PlugHub.Manager
             contact.Children.Add(BuildAboutContactRow("核心作者", "GaoMengGu"));
             contact.Children.Add(BuildAboutContactRow("反馈邮箱", "work@lihao.space"));
             contact.Children.Add(BuildAboutContactRow("交流群号", "851767374 (PlugHub 交流群)", "https://qm.qq.com/q/NN2psby1cQ"));
-            contact.Children.Add(BuildAboutContactRow("开源主页", "GaoMengGu/PlugHub", "https://github.com/GaoMengGu/PlugHub"));
+            contact.Children.Add(BuildAboutContactRow("项目主页", "GaoMengGu/PlugHub", "https://github.com/GaoMengGu/PlugHub"));
             Grid.SetRow(contact, 1);
             root.Children.Add(contact);
 
@@ -487,7 +486,7 @@ namespace PlugHub.Manager
             badges.Children.Add(BuildAboutBadge("模块数", ConfiguredModuleCount().ToString(CultureInfo.InvariantCulture)));
             badges.Children.Add(BuildAboutBadge("功能数", ConfiguredFeatureCount().ToString(CultureInfo.InvariantCulture)));
             badges.Children.Add(BuildAboutBadge("仓库数", ConfiguredRepositoryCount().ToString(CultureInfo.InvariantCulture)));
-            badges.Children.Add(BuildAboutBadge("待重启", pendingOperationCount.ToString(CultureInfo.InvariantCulture)));
+            badges.Children.Add(BuildAboutBadge("待重启", pendingOperationCount < 0 ? "未知" : pendingOperationCount.ToString(CultureInfo.InvariantCulture)));
             panel.Children.Add(badges);
             panel.Children.Add(BuildAboutInfoRow("目标宿主", "Revit 2020"));
             panel.Children.Add(BuildAboutInfoRow("底层架构", ".NET Framework 4.8 / PlugHub.Revit2020"));
@@ -510,7 +509,7 @@ namespace PlugHub.Manager
             var panel = new StackPanel();
             panel.Children.Add(AboutSectionTitle("动作与异常诊断中心"));
             panel.Children.Add(BuildAboutInfoRow("日志消息", (FrameworkRuntimeState.Current?.Diagnostics.Count ?? 0).ToString(CultureInfo.InvariantCulture)));
-            panel.Children.Add(BuildAboutInfoRow("待重启操作", pendingOperationCount.ToString(CultureInfo.InvariantCulture)));
+            panel.Children.Add(BuildAboutInfoRow("待重启操作", pendingOperationCount < 0 ? "未知" : pendingOperationCount.ToString(CultureInfo.InvariantCulture)));
             panel.Children.Add(BuildAboutInfoRow("诊断入口", "日志目录和配置目录可在上方直接打开。"));
             return panel;
         }
@@ -915,7 +914,7 @@ namespace PlugHub.Manager
             _repositoryPackageStateFilter.Height = 26;
             _repositoryPackageStateFilter.Margin = new Thickness(8, 0, 0, 0);
             ApplyThemedComboBox(_repositoryPackageStateFilter);
-            _repositoryPackageStateFilter.ItemsSource = new[] { "全部", "未安装", "可更新", "已安装", "待重启" };
+            _repositoryPackageStateFilter.ItemsSource = new[] { "全部", "未安装", "可更新", "已安装", "待重启", "本地版本较新", "版本未知", "队列不可用" };
             _repositoryPackageStateFilter.SelectedIndex = 0;
             _repositoryPackageStateFilter.SelectionChanged += RepositoryPackageFilterChanged;
 
@@ -1047,6 +1046,7 @@ namespace PlugHub.Manager
 
             var meta = new FrameworkElementFactory(typeof(TextBlock));
             meta.SetBinding(TextBlock.TextProperty, new Binding(".") { Converter = new RepositoryPackageMetaLabelConverter() });
+            meta.SetBinding(FrameworkElement.ToolTipProperty, new Binding(".") { Converter = new RepositoryPackageMetaLabelConverter() });
             meta.SetValue(TextBlock.MarginProperty, new Thickness(0, 2, 0, 0));
             meta.SetValue(TextBlock.FontSizeProperty, 11.0);
             meta.SetValue(TextBlock.ForegroundProperty, theme.MutedTextBrush);
@@ -2737,11 +2737,12 @@ namespace PlugHub.Manager
         private void LoadRepositoryPackageRows(IEnumerable<RepositoryPackageDescriptor> packages)
         {
             var isRevitHostRunning = IsRevitHostProcessRunning();
+            var session = isRevitHostRunning ? HostSessionStatus.Read(BaseDirectory(), _hostProcessId) : null;
             _repositoryPackageRows.Clear();
             _repositoryPackageRows.AddRange((packages ?? new List<RepositoryPackageDescriptor>())
                 .Select(package =>
                 {
-                    var row = RepositoryPackageRow.FromDescriptor(package, isRevitHostRunning, IsLoadedInCurrentRuntime(package.PackageId, package.ModuleId));
+                    var row = RepositoryPackageRow.FromDescriptor(package, isRevitHostRunning, session);
                     _repositorySettingsController.PreparePackageRow(row, _viewModel.Repositories);
                     return row;
                 }));
@@ -3461,7 +3462,7 @@ namespace PlugHub.Manager
             apiKey.IsEnabled = !local;
             repository.ToolTip = local
                 ? "本地插件仓库文件夹，目录内应包含 packages.json 或 *.packages.json。"
-                : "云端仓库使用 owner/repository，例如 GaoMengGu/PlugHub_Packages。同步时会并发尝试可用云端镜像。";
+                : "云端仓库使用 owner/repository，例如 GaoMengGu/PlugHub_Packages。公开仓库按顺序尝试配置的提供方和备用镜像。";
         }
 
         private void BrowseSelectedRepository()
@@ -3484,7 +3485,7 @@ namespace PlugHub.Manager
 
                 row.Status = diagnostics.Any()
                     ? diagnostics.Last().Message
-                    : (IsLocalRepository(row) ? "已读取本地文件夹，" : "已同步最快云端镜像，") + packages.Count + " 个插件包";
+                    : (IsLocalRepository(row) ? "已读取本地文件夹，" : "已同步云端仓库，") + packages.Count + " 个插件包";
                 RefreshRepositorySourceCards();
 
                 LoadRepositoryPackageRows(packages);
@@ -3505,7 +3506,10 @@ namespace PlugHub.Manager
 
         private void UpdateSelectedRepositoryPackage()
         {
-            RunRepositoryPackageOperation(package => _packageRepositoryService.Update(BaseDirectory(), package));
+            var row = SelectedRepositoryPackageRow();
+            if (row == null) return;
+            if (row.PrimaryAction == RepositoryPackageAction.Downgrade.ToString()) ConfirmDowngrade(row);
+            else RunRepositoryPackageOperation(row, package => _packageRepositoryService.Update(BaseDirectory(), package));
         }
 
         private void UninstallSelectedRepositoryPackage()
@@ -3587,7 +3591,31 @@ namespace PlugHub.Manager
                 return;
             }
 
-            RefreshStatusWithPendingPackageOperations("该插件包已有待重启操作。");
+            if (row.PrimaryAction == RepositoryPackageAction.Downgrade.ToString()) ConfirmDowngrade(row);
+            else RefreshStatusWithPendingPackageOperations(row.InstallState);
+        }
+
+        private void ConfirmDowngrade(RepositoryPackageRow row)
+        {
+            var dialog = new Window
+            {
+                Owner = this, Title = "确认降级插件包", Width = 420, SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner
+            };
+            RevitUiTheme.Apply(dialog);
+            var panel = new StackPanel { Margin = new Thickness(16) };
+            panel.Children.Add(new TextBlock
+            {
+                Text = row.DisplayName + " 将从 " + row.InstalledVersion + " 降级至 " + row.Version + "。旧版本可能与当前配置不兼容。",
+                TextWrapping = TextWrapping.Wrap, Foreground = RevitUiTheme.Current.TextBrush
+            });
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            buttons.Children.Add(CreateButton("取消", (sender, args) => dialog.DialogResult = false));
+            buttons.Children.Add(CreateButton("确认降级", (sender, args) => dialog.DialogResult = true));
+            panel.Children.Add(buttons);
+            dialog.Content = panel;
+            if (dialog.ShowDialog() == true)
+                RunRepositoryPackageOperation(row, package => _packageRepositoryService.Downgrade(BaseDirectory(), package));
         }
 
         private void RunRepositoryPackageUninstallAction(object sender, RoutedEventArgs args)
@@ -3595,8 +3623,7 @@ namespace PlugHub.Manager
             if (!(RowFromSender<RepositoryPackageRow>(sender) is RepositoryPackageRow row)) return;
             _warehousePackageList.SelectedItem = row;
 
-            if (!string.Equals(row.PrimaryAction, RepositoryPackageAction.Uninstall.ToString(), StringComparison.OrdinalIgnoreCase)
-                && !string.Equals(row.PrimaryAction, RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase))
+            if (!row.IsInstalled || !string.IsNullOrWhiteSpace(row.PendingOperation))
             {
                 RefreshStatus("未安装插件无需卸载。");
                 return;
@@ -3646,6 +3673,7 @@ namespace PlugHub.Manager
         private void RefreshRepositoryPackageInstallState(string packageId, string installDirectory)
         {
             var isRevitHostRunning = IsRevitHostProcessRunning();
+            var session = isRevitHostRunning ? HostSessionStatus.Read(BaseDirectory(), _hostProcessId) : null;
             var rows = _repositoryPackageRows.Count > 0 ? _repositoryPackageRows : _viewModel.RepositoryPackages.AsEnumerable();
             foreach (var row in rows.Where(item =>
                 string.Equals(item.PackageId, packageId, StringComparison.OrdinalIgnoreCase)
@@ -3655,20 +3683,9 @@ namespace PlugHub.Manager
                 row.IsInstalled = refreshed.IsInstalled;
                 row.InstalledVersion = refreshed.InstalledVersion;
                 row.PendingOperation = refreshed.PendingOperation;
-                row.InstallState = RepositoryPackageInstallState.Resolve(row.IsInstalled, row.Version, row.InstalledVersion, row.PendingOperation, isRevitHostRunning, IsLoadedInCurrentRuntime(row.PackageId, row.ModuleId));
+                row.RefreshStatus(isRevitHostRunning, session);
                 _repositorySettingsController.PreparePackageRow(row, _viewModel.Repositories);
             }
-        }
-
-        private bool IsLoadedInCurrentRuntime(string packageId, string moduleId)
-        {
-            var id = string.IsNullOrWhiteSpace(moduleId) ? packageId : moduleId;
-            if (string.IsNullOrWhiteSpace(id)) return false;
-
-            if (!IsRevitHostProcessRunning()) return false;
-
-            return (FrameworkRuntimeState.Current?.Configuration.EffectiveModules.Modules ?? new List<ModuleConfiguration>())
-                .Any(module => string.Equals(module.Id, id, StringComparison.OrdinalIgnoreCase));
         }
 
         private bool IsRevitHostProcessRunning()
@@ -3682,7 +3699,7 @@ namespace PlugHub.Manager
                     return !process.HasExited;
                 }
             }
-            catch (ArgumentException)
+            catch (Exception ex) when (ex is ArgumentException || ex is System.ComponentModel.Win32Exception)
             {
                 return false;
             }
@@ -4098,6 +4115,7 @@ namespace PlugHub.Manager
         private string PendingPackageOperationsStatusText()
         {
             var pendingCount = PendingBlockingPackageOperationCount();
+            if (pendingCount < 0) return "待重启队列不可用，已暂停插件包变更。";
             return pendingCount == 0
                 ? string.Empty
                 : "待重启操作 " + pendingCount + " 项，重启 Revit 后生效。";
@@ -4105,8 +4123,12 @@ namespace PlugHub.Manager
 
         private int PendingBlockingPackageOperationCount()
         {
-            return _packageRepositoryService.ListPendingOperations(BaseDirectory())
-                .Count(operation => !string.Equals(operation.Operation, "restart", StringComparison.OrdinalIgnoreCase));
+            try
+            {
+                return _packageRepositoryService.ListPendingOperations(BaseDirectory())
+                    .Count(operation => !string.Equals(operation.Operation, "restart", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (IOException) { return -1; }
         }
 
         private void RefreshStatusWithPendingPackageOperations(string message)
@@ -4303,6 +4325,8 @@ namespace PlugHub.Manager
             if (string.Equals(action, RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase) && isMouseOver) return "重安装";
             if (string.Equals(action, RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase)) return "已安装";
             if (string.Equals(action, RepositoryPackageAction.Uninstall.ToString(), StringComparison.OrdinalIgnoreCase)) return "已安装";
+            if (action == RepositoryPackageAction.Downgrade.ToString()) return isMouseOver ? "降级" : "本地较新";
+            if (action == RepositoryPackageAction.Unavailable.ToString()) return "不可用";
             return "需重启";
         }
 
@@ -4389,7 +4413,8 @@ namespace PlugHub.Manager
                 if (!(value is RepositoryPackageRow row)) return string.Empty;
                 var localVersion = string.IsNullOrWhiteSpace(row.InstalledVersion) ? "-" : row.InstalledVersion.Trim();
                 var repositoryVersion = string.IsNullOrWhiteSpace(row.Version) ? "?" : row.Version.Trim();
-                return "本 " + localVersion + " · 仓 " + repositoryVersion;
+                return "本 " + localVersion + " · 仓 " + repositoryVersion + " · " + row.InstallState
+                    + (row.RuntimeState.Length == 0 ? string.Empty : " · " + row.RuntimeState);
             }
 
             public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)

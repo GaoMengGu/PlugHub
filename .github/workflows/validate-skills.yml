@@ -1,0 +1,35 @@
+name: Validate PlugHub and package skills
+
+on:
+  pull_request:
+  push:
+    branches: [main, codex]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Select .NET 8 even when the runner has newer SDKs
+        run: dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
+      - name: Build framework with Revit compile references
+        run: dotnet build PlugHub.sln -c Release -p:RevitApiReferenceMode=NuGet -p:StagePlugHubOutput=false
+      - name: Validate framework contracts
+        run: .\src\PlugHub.StaticValidation\bin\Release\net48\PlugHub.StaticValidation.exe
+      - name: Run framework behavior tests
+        run: .\src\PlugHub.Tests\bin\Release\net48\PlugHub.Tests.exe
+      - name: Run startup lifecycle tests
+        run: .\.tmp\revit-startup-tests\PlugHub.RevitStartup.Tests.exe
+      - name: Check standalone skills and compile both guides
+        # Negative fixtures intentionally leave a nonzero native exit code in the script.
+        run: pwsh -NoProfile -File ./scripts/test-skills.ps1

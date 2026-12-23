@@ -3,7 +3,7 @@ param(
     [string]$RevitApiDir = "",
     [switch]$UseRevitApiNuGet,
     [string]$RevitApiNuGetVersion = "",
-    [string]$OutputDir = "$PSScriptRoot\..\dist\Revit2020",
+    [string]$OutputDir = (Join-Path $PSScriptRoot "..\dist\Revit2020"),
     [string]$PlugHubReleaseTag = "",
     [switch]$UseRelativeAddinAssembly,
     [switch]$InstallAddin,
@@ -19,10 +19,12 @@ $ManagerProject = Join-Path $Root "src\PlugHub.Manager\PlugHub.Manager.csproj"
 
 function Assert-PathInsideRoot {
     param([string]$Path)
-    $resolvedRoot = (Resolve-Path $Root).Path.TrimEnd("\")
-    $fullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd("\")
-    $rootPrefix = $resolvedRoot + "\"
-    if (![string]::Equals($fullPath, $resolvedRoot, [System.StringComparison]::OrdinalIgnoreCase) -and !$fullPath.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $comparison = if ($separator -eq "\") { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    $resolvedRoot = (Resolve-Path $Root).Path.TrimEnd($separator)
+    $fullPath = [System.IO.Path]::GetFullPath($Path).TrimEnd($separator)
+    $rootPrefix = $resolvedRoot + $separator
+    if (![string]::Equals($fullPath, $resolvedRoot, $comparison) -and !$fullPath.StartsWith($rootPrefix, $comparison)) {
         throw "Refusing to clean a path outside the repository: $fullPath"
     }
 }
@@ -201,7 +203,7 @@ if ($NoStage) {
     return
 }
 
-& dotnet build $ManagerProject -c $Configuration -t:Rebuild "/p:OutDir=$OutputDir\" "/p:PlugHubVersion=$($PlugHubReleaseVersion.Version)" "/p:PlugHubReleaseTag=$($PlugHubReleaseVersion.ReleaseTag)"
+& dotnet build $ManagerProject -c $Configuration -t:Rebuild "/p:OutDir=$OutputDir$([System.IO.Path]::DirectorySeparatorChar)" "/p:PlugHubVersion=$($PlugHubReleaseVersion.Version)" "/p:PlugHubReleaseTag=$($PlugHubReleaseVersion.ReleaseTag)"
 if ($LASTEXITCODE -ne 0) {
     throw "dotnet build PlugHub.Manager failed with exit code $LASTEXITCODE."
 }
@@ -212,6 +214,12 @@ $Manager = Join-Path $OutputDir "PlugHub.Manager.exe"
 if (!(Test-Path $Dll)) { throw "Build finished but $Dll was not found." }
 if (!(Test-Path $Addin)) { throw "Build finished but $Addin was not found." }
 if (!(Test-Path $Manager)) { throw "Build finished but $Manager was not found." }
+
+$License = Join-Path $OutputDir "LICENSE"
+if (!(Test-Path -LiteralPath $License -PathType Leaf) -or
+    (Get-FileHash -LiteralPath $License).Hash -ne (Get-FileHash -LiteralPath (Join-Path $Root "LICENSE")).Hash) {
+    throw "The staged LICENSE must match the repository LICENSE."
+}
 
 $RequiredConfigFiles = @(
     "config\sources.json",

@@ -1,0 +1,4 @@
+interface:
+  display_name: "PlugHub 插件包编写"
+  short_description: "指导 agent 检查 PlugHub 安装、本地编译验证并投放完整插件包"
+  default_prompt: "使用 $plughub-package-authoring 检查 PlugHub 安装，创建并本地编译验证 Revit 插件包，复制到已确认的包目录，提醒用户刷新。"

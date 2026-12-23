@@ -7,10 +7,16 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="StartupFixture.cs" />
     <Reference Include="System.Web.Extensions" />
     <ProjectReference Include="..\PlugHub.Framework\PlugHub.Framework.csproj" />
     <Compile Include="..\PlugHub.Revit2020\PackageStartupSession.cs" Link="Production\PackageStartupSession.cs" />
     <Compile Include="..\PlugHub.Revit2020\CommandAssemblyLoader.cs" Link="Production\CommandAssemblyLoader.cs" />
     <Compile Include="..\PlugHub.Revit2020\ExternalApplicationEntry.cs" Link="Production\ExternalApplicationEntry.cs" />
   </ItemGroup>
+  <!-- Use a separate plugin assembly that references the test host's shared Revit API types. -->
+  <Target Name="BuildStartupFixture" AfterTargets="Build" Inputs="StartupFixture.cs;$(TargetPath)" Outputs="$(TargetDir)Fixture.dll">
+    <Csc Sources="StartupFixture.cs" TargetType="library" OutputAssembly="$(TargetDir)Fixture.dll"
+         References="@(ReferencePath);$(TargetPath)" NoStandardLib="true" NoConfig="true" />
+  </Target>
 </Project>

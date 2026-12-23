@@ -21,8 +21,24 @@ namespace PlugHub.Framework.Packages
             if (string.IsNullOrWhiteSpace(baseDirectory)) throw new ArgumentException("Base directory is required.", nameof(baseDirectory));
 
             var diagnostics = new List<DiagnosticMessage>();
+            try
+            {
+                // An empty or unreadable queue needs no write access to the cache.
+                if (_store.Read(baseDirectory).Count != 0)
+                    _store.Exclusive(baseDirectory, () => ApplyLocked(baseDirectory, diagnostics));
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                AddDiagnostic(diagnostics, string.Empty, "PH-PACKAGE-PENDING-QUEUE", "待重启队列不可用，停止处理。 " + ex.Message);
+            }
+            return diagnostics;
+        }
+
+        private bool ApplyLocked(string baseDirectory, List<DiagnosticMessage> diagnostics)
+        {
+            var original = _store.Read(baseDirectory);
             var remaining = new List<PendingPackageOperation>();
-            foreach (var operation in _store.Read(baseDirectory))
+            foreach (var operation in original)
             {
                 if (string.Equals(operation.Operation, "delete", StringComparison.OrdinalIgnoreCase))
                 {
@@ -51,16 +67,34 @@ namespace PlugHub.Framework.Packages
                     continue;
                 }
 
-                AddDiagnostic(diagnostics, operation.PackageId, "PH-PACKAGE-PENDING-UNKNOWN", "已忽略未知的延迟插件包操作: " + operation.Operation);
+                remaining.Add(operation);
+                AddDiagnostic(diagnostics, operation.PackageId, "PH-PACKAGE-PENDING-UNKNOWN", "已保留未知的延迟插件包操作: " + operation.Operation);
             }
 
+            if (remaining.Count == original.Count) return false;
             _store.Write(baseDirectory, remaining);
-            return diagnostics;
+            return true;
         }
 
         public IReadOnlyList<PendingPackageOperation> List(string baseDirectory)
         {
             return _store.Read(baseDirectory);
+        }
+
+        public PackageRepositoryOperationResult Execute(string baseDirectory, Func<PackageRepositoryOperationResult> action)
+        {
+            try
+            {
+                return _store.Exclusive(baseDirectory, () =>
+                {
+                    _store.Read(baseDirectory);
+                    return action();
+                });
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                return PackageRepositoryOperationResult.Failed("插件包操作已停止。 " + ex.Message);
+            }
         }
 
         public PackageRepositoryOperationResult Cancel(string baseDirectory, string packageId, string moduleId)
@@ -77,22 +111,14 @@ namespace PlugHub.Framework.Packages
                 return PackageRepositoryOperationResult.Failed("未找到待处理插件包操作: " + packageId);
             }
 
+            var update = string.Equals(operation.Operation, "update", StringComparison.OrdinalIgnoreCase);
+            if (update && !TryValidateStagingDirectory(baseDirectory, operation, out var stagingError))
+                return PackageRepositoryOperationResult.Failed("Invalid pending update staging directory: " + stagingError);
             if (!RestoreManifestBackups(baseDirectory, operation, out var restoreError))
-            {
                 return PackageRepositoryOperationResult.Failed("无法恢复待处理插件包清单: " + restoreError);
-            }
-
-            if (string.Equals(operation.Operation, "update", StringComparison.OrdinalIgnoreCase))
-            {
-                if (!TryValidateStagingDirectory(baseDirectory, operation, out var stagingError))
-                {
-                    return PackageRepositoryOperationResult.Failed("Invalid pending update staging directory: " + stagingError);
-                }
-
-                DeleteDirectoryQuietly(operation.StagingDirectory);
-            }
 
             _store.Remove(baseDirectory, packageId, moduleId);
+            if (update) DeleteDirectoryQuietly(operation.StagingDirectory);
             return PackageRepositoryOperationResult.Succeeded("已取消待处理插件包操作: " + packageId);
         }
 
@@ -108,7 +134,8 @@ namespace PlugHub.Framework.Packages
 
         public string OperationFor(string baseDirectory, string packageId, string moduleId)
         {
-            return _store.Find(baseDirectory, packageId, moduleId)?.Operation ?? string.Empty;
+            try { return _store.Find(baseDirectory, packageId, moduleId)?.Operation ?? string.Empty; }
+            catch (IOException) { return "unavailable"; }
         }
 
         internal static bool TryFindLockedFile(string directory, out string lockedFile)
@@ -186,9 +213,10 @@ namespace PlugHub.Framework.Packages
                 return false;
             }
 
-            if (string.IsNullOrWhiteSpace(operation.StagingDirectory) || !Directory.Exists(operation.StagingDirectory))
+            if (!Directory.Exists(operation.StagingDirectory))
             {
-                return true;
+                error = "暂存目录不存在，保留队列和清单备份供恢复。";
+                return false;
             }
 
             if (TryFindLockedFile(operation.InstallDirectory, out var lockedFile))
@@ -224,7 +252,7 @@ namespace PlugHub.Framework.Packages
             }
         }
 
-        private static bool RestoreManifestBackups(string baseDirectory, PendingPackageOperation operation, out string error)
+        internal static bool RestoreManifestBackups(string baseDirectory, PendingPackageOperation operation, out string error)
         {
             error = string.Empty;
             var backups = operation.ManifestBackups ?? new List<PendingManifestBackup>();
@@ -245,7 +273,7 @@ namespace PlugHub.Framework.Packages
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(manifestPath) ?? installRoot);
-                    File.WriteAllText(manifestPath, backup.Content ?? string.Empty);
+                    AtomicTextFile.Write(manifestPath, backup.Content ?? string.Empty);
                 }
                 catch (IOException ex)
                 {

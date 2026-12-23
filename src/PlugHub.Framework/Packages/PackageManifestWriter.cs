@@ -20,7 +20,7 @@ namespace PlugHub.Framework.Packages
         public void WritePackageManifest(string path, ModulesConfiguration manifest, bool includeIndexVersion = true)
         {
             if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Manifest path is required.", nameof(path));
-            File.WriteAllText(path, SerializePackageManifest(manifest, includeIndexVersion));
+            AtomicTextFile.Write(path, SerializePackageManifest(manifest, includeIndexVersion));
         }
 
         private static Dictionary<string, object> ToPackageManifest(ModulesConfiguration manifest, bool includeIndexVersion)
@@ -58,12 +58,12 @@ namespace PlugHub.Framework.Packages
             AddOptionalList(result, "revitVersions", module.RevitVersions);
             AddOptional(result, "frameworkVersionRange", module.FrameworkVersionRange);
             result["features"] = (module.Features ?? new List<FeatureConfiguration>())
-                .Select(ToFeatureObject)
+                .Select(feature => ToFeatureObject(feature, module.Assembly))
                 .ToList();
             return result;
         }
 
-        private static Dictionary<string, object> ToFeatureObject(FeatureConfiguration feature)
+        private static Dictionary<string, object> ToFeatureObject(FeatureConfiguration feature, string? moduleAssembly)
         {
             var result = new Dictionary<string, object>
             {
@@ -72,6 +72,8 @@ namespace PlugHub.Framework.Packages
                 ["commandType"] = feature.CommandType ?? string.Empty
             };
 
+            if (!string.Equals(feature.CommandAssembly?.Trim().Replace('\\', '/'), moduleAssembly?.Trim().Replace('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                AddOptional(result, "commandAssembly", feature.CommandAssembly);
             AddOptional(result, "description", feature.Description);
             AddOptional(result, "iconPath", feature.IconPath);
             return result;

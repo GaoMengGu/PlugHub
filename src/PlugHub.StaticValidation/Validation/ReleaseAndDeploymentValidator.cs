@@ -206,6 +206,8 @@ namespace PlugHub.StaticValidation.Validation
             var maintenanceLauncher = ReadText("src/PlugHub.Manager/Maintenance/ManagerMaintenanceLauncher.cs");
             var maintenanceRunner = ReadText("src/PlugHub.Manager/Maintenance/ManagerMaintenanceRunner.cs");
             var managerUpdater = ReadText("src/PlugHub.Manager/Maintenance/ManagerFrameworkUpdater.cs");
+            Require(ReadText("src/PlugHub.Revit2020/PlugHub.Revit2020.csproj").Contains(@"..\..\LICENSE")
+                && managerUpdater.Contains("\"LICENSE\""), "Release staging and Manager updates must ship LICENSE.");
             var installRootPolicy = ReadText("src/PlugHub.Manager/Maintenance/PlugHubInstallRootPolicy.cs");
             var maintenanceLogger = ReadText("src/PlugHub.Manager/Maintenance/ManagerMaintenanceLogger.cs");
             var frameworkProject = ReadText("src/PlugHub.Framework/PlugHub.Framework.csproj");

@@ -8,6 +8,7 @@ build/validation-report.*
 .codex/
 .agents/
 AGENTS.md
+!skills/agent-entries/core/AGENTS.md
 .superpowers/
 .worktrees/
 docs/

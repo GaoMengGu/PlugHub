@@ -5,12 +5,21 @@ using System.Linq;
 using PlugHub.Contracts.Features;
 using PlugHub.Contracts.Modules;
 using PlugHub.Framework.Configuration;
+using PlugHub.Framework.Packages;
 
 namespace PlugHub.Framework.Discovery
 {
     public sealed class ModuleDiscoveryService
     {
         private const string CurrentRevitVersion = "2020";
+        // Unversioned source builds use the latest tagged compatibility baseline of this branch.
+        public static Version CurrentFrameworkVersion { get; } = ResolveFrameworkVersion();
+
+        private static Version ResolveFrameworkVersion()
+        {
+            var version = typeof(ModuleDiscoveryService).Assembly.GetName().Version;
+            return version == null || version == new Version(0, 0, 0, 0) ? new Version(1, 5, 7) : version;
+        }
 
         public ModuleDiscoveryResult Discover(string baseDirectory, ModulesConfiguration modulesConfiguration)
         {
@@ -23,7 +32,7 @@ namespace PlugHub.Framework.Discovery
 
             foreach (var module in (modulesConfiguration.Modules ?? new List<ModuleConfiguration>()).OrderBy(module => module.Order).ThenBy(module => module.Id, StringComparer.OrdinalIgnoreCase))
             {
-                if (!IsCompatibleWithRuntime(module, out var compatibilityReason))
+                if (!IsCompatibleWithRuntime(module, modulesConfiguration, out var compatibilityReason))
                 {
                     diagnostics.Add(BuildDiagnostic(module.Id, DiagnosticSeverity.Warning, "RT-MODULE-COMPATIBILITY", compatibilityReason));
                     continue;
@@ -38,13 +47,22 @@ namespace PlugHub.Framework.Discovery
             return new ModuleDiscoveryResult(descriptors, diagnostics, configurations);
         }
 
-        private static bool IsCompatibleWithRuntime(ModuleConfiguration module, out string reason)
+        private static bool IsCompatibleWithRuntime(ModuleConfiguration module, ModulesConfiguration root, out string reason)
         {
             reason = string.Empty;
             if (module == null) return true;
 
-            // FrameworkVersionRange is preserved as package metadata; runtime range evaluation is intentionally not enforced yet.
-            var revitVersions = (module.RevitVersions ?? new List<string>())
+            var range = string.IsNullOrWhiteSpace(module.FrameworkVersionRange) ? root.FrameworkVersionRange : module.FrameworkVersionRange;
+            var compatible = PackageVersions.Satisfies(CurrentFrameworkVersion, range);
+            if (compatible != true)
+            {
+                reason = compatible == null ? "Invalid frameworkVersionRange: " + range
+                    : "PlugHub " + CurrentFrameworkVersion + " does not satisfy " + range;
+                return false;
+            }
+
+            var declared = module.RevitVersions?.Count > 0 ? module.RevitVersions : root.RevitVersions;
+            var revitVersions = (declared ?? new List<string>())
                 .Select(version => (version ?? string.Empty).Trim())
                 .Where(version => !string.IsNullOrWhiteSpace(version))
                 .ToList();

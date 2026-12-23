@@ -23,6 +23,9 @@
               "assembly": { "type": "string", "pattern": "\\S" },
               "startupType": { "type": "string", "pattern": "\\S" }
             }
+          },
+          "else": {
+            "properties": { "features": { "minItems": 1 } }
           }
         }],
         "properties": {
@@ -54,6 +57,7 @@
                 "displayName": { "type": "string" },
                 "description": { "type": "string" },
                 "iconPath": { "type": "string" },
+                "commandAssembly": { "type": "string", "pattern": "\\S" },
                 "commandType": { "type": "string" }
               }
             }

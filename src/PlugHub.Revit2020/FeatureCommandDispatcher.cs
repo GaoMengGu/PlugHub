@@ -57,6 +57,7 @@ namespace PlugHub.Revit2020
             var assemblyPath = ResolveAssemblyPath(feature.CommandAssembly);
             if (!File.Exists(assemblyPath))
             {
+                ExternalApplicationEntry.SessionStatus.RecordCommand(FrameworkRuntimeState.BaseDirectory, feature.ModuleId, false);
                 message = "Command assembly was not found: " + assemblyPath;
                 LogCommand(DiagnosticSeverity.Error, "PH-COMMAND-ASSEMBLY", feature.ModuleId, feature.Id, "FeatureCommandDispatcher.ResolveAssembly", message);
                 ShowFailure("PlugHub 功能执行失败", message, "PH-COMMAND-ASSEMBLY", feature.ModuleId, DiagnosticSeverity.Error);
@@ -67,10 +68,12 @@ namespace PlugHub.Revit2020
             try
             {
                 command = CommandAssemblyLoader.Create(assemblyPath, feature.CommandType, FrameworkRuntimeState.BaseDirectory);
+                ExternalApplicationEntry.SessionStatus.RecordCommand(FrameworkRuntimeState.BaseDirectory, feature.ModuleId, true);
             }
             catch (Exception ex)
             {
                 message = ex.Message;
+                ExternalApplicationEntry.SessionStatus.RecordCommand(FrameworkRuntimeState.BaseDirectory, feature.ModuleId, false);
                 new PlugHubLogger().Error(FrameworkRuntimeState.BaseDirectory, "PH-COMMAND-TYPE", feature.ModuleId, feature.Id, "FeatureCommandDispatcher.CreateCommand", message, ex);
                 ShowFailure("PlugHub 功能执行失败", message, "PH-COMMAND-TYPE", feature.ModuleId, DiagnosticSeverity.Error);
                 return Result.Failed;

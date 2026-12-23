@@ -1,0 +1,50 @@
+{
+  "repository": "GaoMengGu/PlugHub",
+  "readme": {
+    "zh-CN": "skills/README.zh-CN.md",
+    "en-US": "skills/README.en-US.md"
+  },
+  "agentCompatibility": [
+    "Codex",
+    "Hermes",
+    "OpenClaw",
+    "Trae",
+    "CodeBuddy"
+  ],
+  "agentEntries": {
+    "core": {
+      "zh-CN": {
+        "identity": "skills/agent-entries/core/IDENTITY.md",
+        "soul": "skills/agent-entries/core/SOUL.md",
+        "agents": "skills/agent-entries/core/AGENTS.md"
+      },
+      "en-US": {
+        "identity": "skills/agent-entries/core/IDENTITY.en-US.md",
+        "soul": "skills/agent-entries/core/SOUL.en-US.md",
+        "agents": "skills/agent-entries/core/AGENTS.en-US.md"
+      }
+    },
+    "platforms": {
+      "Hermes": "skills/agent-entries/hermes/HERMES.md",
+      "OpenClaw": "skills/agent-entries/openclaw/OPENCLAW.md",
+      "Trae": "skills/agent-entries/trae/TRAE.md",
+      "CodeBuddy": "skills/agent-entries/codebuddy/CODEBUDDY.md"
+    }
+  },
+  "skills": [
+    {
+      "name": "plughub-package-authoring",
+      "language": "zh-CN",
+      "path": "skills/plughub-package-authoring",
+      "default": true,
+      "description": "中文 PlugHub 安装检查、本地编译与完整包投放 skill"
+    },
+    {
+      "name": "plughub-package-authoring-en",
+      "language": "en-US",
+      "path": "skills/plughub-package-authoring-en",
+      "default": false,
+      "description": "English PlugHub installation checks, local compilation and complete package delivery skill"
+    }
+  ]
+}

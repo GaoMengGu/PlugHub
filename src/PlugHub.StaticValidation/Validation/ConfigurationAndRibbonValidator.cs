@@ -156,13 +156,14 @@ namespace PlugHub.StaticValidation.Validation
                         "\"description\"",
                         "\"tags\"",
                         "\"iconPath\"",
+                        "\"commandAssembly\"",
                         "\"commandType\""
                     })
             {
                 Require(schema.Contains(token), "packages schema must define current module or feature field: " + token);
             }
 
-            foreach (var removedToken in new[] { "\"enabled\"", "\"visible\"", "\"order\"", "\"defaultState\"", "\"buttonSize\"", "\"commandAssembly\"", "\"moduleSources\"", "\"repositories\"", "\"packageDirectories\"", "\"conflictPolicy\"", "\"sha256\"", "\"signature\"" })
+            foreach (var removedToken in new[] { "\"enabled\"", "\"visible\"", "\"order\"", "\"defaultState\"", "\"buttonSize\"", "\"moduleSources\"", "\"repositories\"", "\"packageDirectories\"", "\"conflictPolicy\"", "\"sha256\"", "\"signature\"" })
             {
                 Require(!schema.Contains(removedToken), "packages schema must not define layout, runtime state, source config, or stale signature fields: " + removedToken);
             }
@@ -194,7 +195,7 @@ namespace PlugHub.StaticValidation.Validation
             Require(discovery.Contains("IsCompatibleWithRuntime"), "module discovery must skip packages incompatible with the active runtime.");
             Require(discovery.Contains("RT-MODULE-COMPATIBILITY") && discovery.Contains("continue;"), "module discovery must warn and skip packages incompatible with the active runtime.");
             Require(discovery.Contains("CurrentRevitVersion") && discovery.Contains(".Trim()") && discovery.Contains("StringComparer.OrdinalIgnoreCase"), "module discovery must normalize declared Revit versions before comparing with the current runtime.");
-            Require(discovery.Contains("FrameworkVersionRange") && discovery.Contains("metadata"), "frameworkVersionRange must be explicitly preserved as metadata and not treated as runtime compatibility logic yet.");
+            Require(discovery.Contains("FrameworkVersionRange") && discovery.Contains("PackageVersions.Satisfies"), "module discovery must enforce frameworkVersionRange.");
             Require(discovery.Contains("ModuleName = DisplayNameResolver.Resolve(module.DisplayName, module.Name, string.Empty, module.Id)"), "module discovery must project module display names onto feature descriptors.");
 
             var packageInstallService = _source.ReadText("src/PlugHub.Framework/Packages/PackageInstallService.cs");
@@ -456,7 +457,8 @@ namespace PlugHub.StaticValidation.Validation
                 Require(feature.ContainsKey(token), "package manifest writer must emit feature field: " + token);
             }
 
-            foreach (var forbiddenFeature in new[] { "Id", "DisplayName", "Category", "Group", "Order", "DefaultState", "CommandKey", "CommandAssembly", "ButtonSize", "Name", "Tags", "category", "group", "order", "defaultState", "commandKey", "commandAssembly", "buttonSize", "name", "tags" })
+            Require(StringValue(feature, "commandAssembly") == "Other.dll", "An independent command DLL must survive serialization.");
+            foreach (var forbiddenFeature in new[] { "Id", "DisplayName", "Category", "Group", "Order", "DefaultState", "CommandKey", "CommandAssembly", "ButtonSize", "Name", "Tags", "category", "group", "order", "defaultState", "commandKey", "buttonSize", "name", "tags" })
             {
                 Require(!feature.ContainsKey(forbiddenFeature), "package manifest writer must omit runtime feature field: " + forbiddenFeature);
             }

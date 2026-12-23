@@ -97,10 +97,10 @@ D:\Program Files\PlugHub
 
 ## 仓库源
 
-仓库源用于告诉 PlugHub 从哪里同步可安装插件。默认公开仓库源使用 Gitee：
+仓库源用于告诉 PlugHub 从哪里同步可安装插件。默认公开仓库源使用 GitHub。
 
 ```text
-https://gitee.com/GaoMengGu/PlugHub_Packages
+https://github.com/GaoMengGu/PlugHub_Packages
 ```
 
 设置方法：
@@ -128,6 +128,10 @@ PlugHub 通过 HTTP archive 同步仓库源，普通建模用户不需要安装 
 5. 如果提示需要重启 Revit，关闭并重新打开 Revit。
 
 安装后的插件会进入本机 `packages` 目录。后续更新或卸载也在同一设置窗口中操作。
+
+插件列表分别显示本地版本、仓库版本和当前 Revit 会话状态。仓库版本更高时可更新，更低时须确认降级。版本无法识别时请检查清单中的模块版本。已注册表示宿主接受了该模块，命令首次创建和自启结果单独记录。无法取得当前宿主的记录时，Manager 显示“宿主状态未知”。
+
+如果提示待重启队列不可用，请保留 `repository-cache/.package-install/pending-operations.json` 及同目录的暂存文件。先关闭相关进程并检查文件占用、权限或备份。队列恢复可读后再重试。
 
 ### 手动放入 packages
 
@@ -161,10 +165,24 @@ PlugHub 通过 HTTP archive 同步仓库源，普通建模用户不需要安装 
 
 选择一个合规安装目录后，在 UAC 对话框中确认管理员授权。若 UAC 被组织策略禁止，需要 IT 代为执行安装、更新或卸载；不要手工复制文件来绕过 addin 注册。
 
+### 安装后没有找到插件
+
+检查 `packageDirectories` 和本地来源。`localFolder` 使用默认 `packages.json` 或留空时递归扫描，指定 `sub/packages.json` 等路径时只读取该文件。DLL 和图标的相对路径以清单所在目录为准。请将备份放在扫描范围外，避免意外加载或 ID 冲突。
+
+框架会跳过 Revit 版本不匹配或 `frameworkVersionRange` 无效、不兼容的模块，并记录 `RT-MODULE-COMPATIBILITY`。模块声明优先于清单根声明。发布版使用框架程序集版本。未指定版本的 `0.0.0` 开发构建以本分支最近的正式标签 `1.5.7` 为兼容性基线。
+
+## 编写插件包
+
+需要用 AI 助手开发或检查插件包时，可从本仓库安装[中文或英文技能](skills/README.md)。[技能索引](skills.json)列出了安装路径。日常使用 PlugHub 无需安装技能。
+
 ## 适用范围
 
 当前说明面向 Revit 2020 用户。非 Revit 环境只能做本地静态验证，不代表已经完成 Revit 现场验收。
 
 ## 许可
 
-PlugHub 源码公开供个人使用、学习和非商业研究。未经作者书面许可，不得商用，不得将本项目或其衍生版本用于销售、集成收费交付或闭源再分发。
+PlugHub 框架和本仓库随附的技能采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识符为 `LicenseRef-MITNC-1.0`。
+
+除许可第 2 条列出的 Anthropic, PBC 等排除主体外，使用者可在遵守条款的前提下使用、修改、分发和销售本项目，包括商业使用。复制或分发时须保留版权声明、许可声明及第 2 条，并将该条限制延续到再分发、再许可和衍生作品中。完整条款以 [LICENSE](LICENSE) 为准。
+
+本许可适用于本版本。既有版本、第三方依赖和独立插件包按各自随附的许可执行。

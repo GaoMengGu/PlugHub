@@ -23,55 +23,76 @@ namespace PlugHub.Framework.Sources
             var diagnostics = new List<DiagnosticMessage>();
             var resolved = CloneModules(modules);
 
-            foreach (var packageDirectory in modules.PackageDirectories ?? new List<string>())
+            foreach (var entry in EnumerateManifests(baseDirectory, modules, diagnostics))
             {
-                AddPackageDirectoryModules(baseDirectory, packageDirectory, resolved, diagnostics);
-            }
-
-            foreach (var source in modules.ModuleSources ?? new List<ModuleSourceConfiguration>())
-            {
-                if (!source.Enabled) continue;
-                if (string.Equals(source.Type, "localFolder", StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    AddLocalFolderModules(baseDirectory, source, resolved, diagnostics);
+                    if (!TryReadPlugHubManifest(entry.Path, out var manifest, out var error))
+                    {
+                        if (entry.Explicit) AddSourceDiagnostic(diagnostics, entry.Id, "PH-SOURCE-MANIFEST", error);
+                        continue;
+                    }
+
+                    foreach (var module in manifest.Modules ?? new List<ModuleConfiguration>())
+                    {
+                        if (string.IsNullOrWhiteSpace(module.SourceId)) module.SourceId = entry.Id;
+                        module.ResolvedBaseDirectory = Path.GetDirectoryName(entry.Path) ?? baseDirectory;
+                        resolved.Modules.Add(module);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AddSourceDiagnostic(diagnostics, entry.Id, "PH-SOURCE-MANIFEST", ex.Message);
                 }
             }
-
             return new ModuleSourceResolutionResult(resolved, diagnostics);
         }
 
-        private void AddLocalFolderModules(string baseDirectory, ModuleSourceConfiguration source, ModulesConfiguration resolved, ICollection<DiagnosticMessage> diagnostics)
+        internal static IEnumerable<(string Path, string Id, bool Explicit)> EnumerateManifests(
+            string baseDirectory, ModulesConfiguration modules, ICollection<DiagnosticMessage> diagnostics)
         {
-            var sourceDirectory = ResolvePath(baseDirectory, source.Path);
-            if (!Directory.Exists(sourceDirectory))
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var directories = (modules.PackageDirectories ?? new List<string>())
+                .Select(path => new ModuleSourceConfiguration { Path = path, Id = path });
+            var local = (modules.ModuleSources ?? new List<ModuleSourceConfiguration>())
+                .Where(source => source.Enabled && string.Equals(source.Type, "localFolder", StringComparison.OrdinalIgnoreCase));
+            foreach (var item in directories.Select(source => (Source: source, Local: false))
+                .Concat(local.Select(source => (Source: source, Local: true))))
             {
-                AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MISSING", "Module source folder was not found: " + sourceDirectory);
-                return;
-            }
-
-            AddModulesFromManifest(source, sourceDirectory, resolved, diagnostics);
-        }
-
-        private void AddPackageDirectoryModules(string baseDirectory, string packageDirectory, ModulesConfiguration resolved, ICollection<DiagnosticMessage> diagnostics)
-        {
-            var sourceDirectory = ResolvePath(baseDirectory, packageDirectory);
-            if (!Directory.Exists(sourceDirectory))
-            {
-                AddSourceDiagnostic(diagnostics, packageDirectory, "PH-SOURCE-MISSING", "Package directory was not found: " + sourceDirectory);
-                return;
-            }
-
-            foreach (var manifestPath in FindModuleManifests(sourceDirectory))
-            {
-                var source = new ModuleSourceConfiguration
+                var source = item.Source;
+                var named = (source.ManifestPath ?? string.Empty).Trim();
+                var single = named.Length > 0 && !string.Equals(named, DefaultPackageManifestName, StringComparison.OrdinalIgnoreCase);
+                string[] files;
+                string directory;
+                try
                 {
-                    Id = "directory:" + Path.GetFileName(Path.GetDirectoryName(manifestPath) ?? sourceDirectory),
-                    Type = "localFolder",
-                    Path = Path.GetDirectoryName(manifestPath) ?? sourceDirectory,
-                    ManifestPath = Path.GetFileName(manifestPath),
-                    Enabled = true
-                };
-                AddModulesFromManifest(source, Path.GetDirectoryName(manifestPath) ?? sourceDirectory, resolved, diagnostics, true);
+                    directory = Path.GetFullPath(ResolvePath(baseDirectory, source.Path));
+                    if (!Directory.Exists(directory))
+                    {
+                        AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MISSING", "Package directory was not found: " + directory);
+                        continue;
+                    }
+                    files = single ? new[] { ResolveManifestPath(directory, named) } : FindModuleManifests(directory).ToArray();
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+                {
+                    AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", ex.Message);
+                    continue;
+                }
+                if (files.Length == 0 && item.Local)
+                    AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", "No package manifest in " + directory);
+
+                foreach (var file in files)
+                {
+                    if (string.IsNullOrEmpty(file) || !IsOutsideGitDirectory(file) || !File.Exists(file))
+                    {
+                        AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", "Invalid or missing manifest: " + named);
+                        continue;
+                    }
+                    if (!seen.Add(file)) continue;
+                    var id = item.Local ? source.Id : "directory:" + Path.GetFileName(Path.GetDirectoryName(file));
+                    yield return (file, id, single);
+                }
             }
         }
 
@@ -99,51 +120,6 @@ namespace PlugHub.Framework.Sources
         private static bool IsOutsideGitDirectory(string path)
         {
             return path.IndexOf(Path.DirectorySeparatorChar + ".git" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) < 0;
-        }
-
-        private bool AddModulesFromManifest(ModuleSourceConfiguration source, string sourceDirectory, ModulesConfiguration resolved, ICollection<DiagnosticMessage> diagnostics, bool ignoreNonPlugHubManifest = false)
-        {
-            var manifestPath = ResolveManifestPath(sourceDirectory, string.IsNullOrWhiteSpace(source.ManifestPath) ? DefaultPackageManifestName : source.ManifestPath);
-            if (string.IsNullOrWhiteSpace(manifestPath))
-            {
-                AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", "Module source manifest path is outside the source directory: " + source.ManifestPath);
-                return false;
-            }
-
-            if (!File.Exists(manifestPath))
-            {
-                AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", "Module source manifest was not found: " + manifestPath);
-                return false;
-            }
-
-            try
-            {
-                if (!TryReadPlugHubManifest(manifestPath, out var sourceModules, out var manifestError))
-                {
-                    if (!ignoreNonPlugHubManifest)
-                    {
-                        AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", manifestError);
-                    }
-
-                    return false;
-                }
-
-                var loadedAny = false;
-                foreach (var module in sourceModules.Modules ?? new List<ModuleConfiguration>())
-                {
-                    module.SourceId = string.IsNullOrWhiteSpace(module.SourceId) ? source.Id : module.SourceId;
-                    module.ResolvedBaseDirectory = sourceDirectory;
-                    resolved.Modules.Add(module);
-                    loadedAny = true;
-                }
-
-                return loadedAny;
-            }
-            catch (Exception ex)
-            {
-                AddSourceDiagnostic(diagnostics, source.Id, "PH-SOURCE-MANIFEST", ex.Message);
-                return false;
-            }
         }
 
         private bool TryReadPlugHubManifest(string manifestPath, out ModulesConfiguration modules, out string error)
@@ -264,32 +240,6 @@ namespace PlugHub.Framework.Sources
             return source.Keys.Any(item => string.Equals(item, key, StringComparison.OrdinalIgnoreCase));
         }
 
-        private static IEnumerable<object> ArrayValue(Dictionary<string, object> root, string key)
-        {
-            return TryGetValue(root, key, out var value) && value is System.Collections.ArrayList list
-                ? list.Cast<object>()
-                : Enumerable.Empty<object>();
-        }
-
-        private static string StringValue(Dictionary<string, object> source, string key)
-        {
-            return TryGetValue(source, key, out var value) ? Convert.ToString(value) ?? string.Empty : string.Empty;
-        }
-
-        private static bool TryGetValue(Dictionary<string, object> source, string key, out object value)
-        {
-            foreach (var item in source)
-            {
-                if (string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))
-                {
-                    value = item.Value;
-                    return true;
-                }
-            }
-
-            value = new object();
-            return false;
-        }
     }
 
     public sealed class ModuleSourceResolutionResult
