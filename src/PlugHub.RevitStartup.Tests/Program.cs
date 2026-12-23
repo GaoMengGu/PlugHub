@@ -20,13 +20,13 @@ namespace PlugHub.RevitStartup.Tests
         private static int Main()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Fixture)!);
-            File.Copy(typeof(Program).Assembly.Location, Fixture);
+            File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Fixture.dll"), Fixture);
             try
             {
                 DefaultsAndExplicitEntry();
                 OrderAndOncePerSession();
                 FailureMatrixAndCleanup();
-                ShadowCopyAndEntryIntegration();
+                RunInIsolatedHost();
                 Console.WriteLine("passed: 4 startup lifecycle groups (managed Revit substitutes)");
                 return 0;
             }
@@ -108,57 +108,59 @@ namespace PlugHub.RevitStartup.Tests
             Require(loaderFailure.Diagnostics.Single().Message.Contains("stage=load"), "assembly loading failures must be isolated and diagnosed.");
         }
 
+        private static void RunInIsolatedHost()
+        {
+            // .NET Framework locks assemblies loaded by LoadFrom until their AppDomain unloads.
+            foreach (var assembly in new[] { typeof(Program).Assembly, typeof(FrameworkRuntime).Assembly,
+                typeof(PlugHub.Contracts.Modules.DiagnosticMessage).Assembly })
+                File.Copy(assembly.Location, Path.Combine(Root, Path.GetFileName(assembly.Location)));
+
+            var domain = AppDomain.CreateDomain("StartupFixtureHost", null, new AppDomainSetup { ApplicationBase = Root });
+            try { domain.DoCallBack(ShadowCopyAndEntryIntegration); }
+            finally { AppDomain.Unload(domain); }
+        }
+
         private static void ShadowCopyAndEntryIntegration()
         {
-            Net48ShadowCopyCommandAssemblyLoader.LoadAssembly(Fixture, Root);
-            Require(Directory.GetFiles(Path.Combine(Root, "runtime-cache"), "Fixture.dll", SearchOption.AllDirectories).Length == 1, "the production assembly loader must stage the startup payload in the existing hashed cache.");
-
-            // The linked production entry uses this test binary's isolated output directory as its installation root.
-            var installation = Path.GetDirectoryName(typeof(ExternalApplicationEntry).Assembly.Location)!;
+            var installation = AppDomain.CurrentDomain.BaseDirectory;
             var config = Path.Combine(installation, "config");
-            var packages = Path.Combine(installation, "packages", "entry-test");
-            Directory.CreateDirectory(config); Directory.CreateDirectory(packages);
-            try
+            var packages = Path.Combine(installation, "packages", "fixture");
+            Directory.CreateDirectory(config);
+            var manifest = new { schemaVersion = "1.0", modules = new object[] {
+                new { id = "entry", assembly = "dist/Fixture.dll", autoStart = true, startupType = "StartupFixture.SuccessA",
+                    enabled = false, visible = false, features = new[] { new { id = "entry.run", commandType = "Example.Command", defaultState = "Hidden", tags = new[] { "filtered" } } } },
+                new { id = "no-buttons", assembly = "dist/Fixture.dll", autoStart = true, startupType = "StartupFixture.SuccessB", features = new object[0] } } };
+            File.WriteAllText(Path.Combine(packages, "packages.json"), new JavaScriptSerializer().Serialize(manifest));
+            File.WriteAllText(Path.Combine(config, "views.json"), "{\"views\":[{\"id\":\"workspace\",\"excludeTags\":[\"filtered\"]}]}");
+            var application = new UIControlledApplication();
+            FeatureRibbonBuilder.OnBuild = () => Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB" }),
+                "startup must finish before Ribbon construction independently of layout or legacy state. Diagnostics: "
+                + string.Join(" / ", FrameworkRuntimeState.Current!.Diagnostics.Select(item => item.Message)));
+            var entry = new ExternalApplicationEntry();
+            Require(entry.OnStartup(application) == Result.Succeeded, "framework entry must return success after synchronous initialization.");
+            var cached = Directory.GetFiles(Path.Combine(installation, "runtime-cache"), "Fixture.dll", SearchOption.AllDirectories).Single();
+            var loaded = AppDomain.CurrentDomain.GetAssemblies().Single(a => a.GetName().Name == "Fixture");
+            Require(string.Equals(loaded.Location, cached, StringComparison.OrdinalIgnoreCase), "startup must load the plugin from the hashed cache.");
+            var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+            var status = HostSessionStatus.Read(installation, pid);
+            Require(status?.Find("entry")?.Started == true && status.Find("no-buttons")?.Started == true,
+                "Manager must receive actual startup outcomes including buttonless modules.");
+            ExternalApplicationEntry.SessionStatus.RecordCommand(installation, "entry", false);
+            Require(HostSessionStatus.Read(installation, pid)?.Find("entry")?.CommandCreated == false, "command errors must be independent of startup.");
+            FrameworkRuntimeState.Refresh();
+            Require(application.Calls.Count == 2 && FrameworkRuntimeState.Current!.Composition.Features.Count == 0, "metadata refresh must not invoke the existing lifecycle again, including layout-filtered and no-button modules.");
+            FeatureRibbonBuilder.OnBuild = () =>
             {
-                var manifest = new { schemaVersion = "1.0", modules = new object[] {
-                    new { id = "entry", assembly = Fixture, autoStart = true, startupType = typeof(SuccessA).FullName,
-                        enabled = false, visible = false, features = new[] { new { id = "entry.run", commandType = "Example.Command", defaultState = "Hidden", tags = new[] { "filtered" } } } },
-                    new { id = "no-buttons", assembly = Fixture, autoStart = true, startupType = typeof(SuccessB).FullName, features = new object[0] } } };
-                File.WriteAllText(Path.Combine(packages, "packages.json"), new JavaScriptSerializer().Serialize(manifest));
-                File.WriteAllText(Path.Combine(config, "views.json"), "{\"views\":[{\"id\":\"workspace\",\"excludeTags\":[\"filtered\"]}]}");
-                var application = new UIControlledApplication();
-                FeatureRibbonBuilder.OnBuild = () => Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB" }), "startup must finish before Ribbon construction independently of layout or legacy state.");
-                var entry = new ExternalApplicationEntry();
-                Require(entry.OnStartup(application) == Result.Succeeded, "framework entry must return success after synchronous initialization.");
-                var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
-                var status = HostSessionStatus.Read(installation, pid);
-                Require(status?.Find("entry")?.Started == true && status.Find("no-buttons")?.Started == true,
-                    "Manager must receive actual startup outcomes including buttonless modules.");
-                ExternalApplicationEntry.SessionStatus.RecordCommand(installation, "entry", false);
-                Require(HostSessionStatus.Read(installation, pid)?.Find("entry")?.CommandCreated == false, "command errors must be independent of startup.");
-                FrameworkRuntimeState.Refresh();
-                Require(application.Calls.Count == 2 && FrameworkRuntimeState.Current!.Composition.Features.Count == 0, "metadata refresh must not invoke the existing lifecycle again, including layout-filtered and no-button modules.");
-                FeatureRibbonBuilder.OnBuild = () =>
-                {
-                    Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB" }), "the package must initialize before Ribbon construction and entry return, including with no features.");
-                    throw new InvalidOperationException("simulated ribbon failure");
-                };
-                try { entry.OnStartup(application); throw new Exception("Ribbon failure should propagate."); }
-                catch (InvalidOperationException exception) { Require(exception.Message == "simulated ribbon failure", "original framework failure must be preserved: " + exception.Message + "; diagnostics: " + string.Join(" / ", FrameworkRuntimeState.Current!.Diagnostics.Select(item => item.Message))); }
-                Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB", "-SuccessB", "-SuccessA" }), "a later Ribbon failure must clean started packages in reverse order.");
-                new ExternalApplicationEntry().OnShutdown(application);
-                Require(HostSessionStatus.Read(installation, pid) == null, "a failed Ribbon build must invalidate the session.");
-                Require(application.Calls.Count == 4, "the failure cleanup must not be repeated at shutdown.");
-                Require(FrameworkRuntimeState.Current!.Diagnostics.Any(item => item.Code == "PH-STARTUP-RESULT"), "startup diagnostic must be visible in the runtime snapshot.");
-            }
-            finally
-            {
-                FeatureRibbonBuilder.OnBuild = null;
-                Directory.Delete(packages, true);
-                Directory.Delete(config, true);
-                foreach (var directory in new[] { "logs", "runtime-cache" })
-                    if (Directory.Exists(Path.Combine(installation, directory))) Directory.Delete(Path.Combine(installation, directory), true);
-            }
+                Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB" }), "the package must initialize before Ribbon construction and entry return, including with no features.");
+                throw new InvalidOperationException("simulated ribbon failure");
+            };
+            try { entry.OnStartup(application); throw new Exception("Ribbon failure should propagate."); }
+            catch (InvalidOperationException exception) { Require(exception.Message == "simulated ribbon failure", "original framework failure must be preserved: " + exception.Message + "; diagnostics: " + string.Join(" / ", FrameworkRuntimeState.Current!.Diagnostics.Select(item => item.Message))); }
+            Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB", "-SuccessB", "-SuccessA" }), "a later Ribbon failure must clean started packages in reverse order.");
+            new ExternalApplicationEntry().OnShutdown(application);
+            Require(HostSessionStatus.Read(installation, pid) == null, "a failed Ribbon build must invalidate the session.");
+            Require(application.Calls.Count == 4, "the failure cleanup must not be repeated at shutdown.");
+            Require(FrameworkRuntimeState.Current!.Diagnostics.Any(item => item.Code == "PH-STARTUP-RESULT"), "startup diagnostic must be visible in the runtime snapshot.");
         }
 
         private static void Require(bool condition, string message)
