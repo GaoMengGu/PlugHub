@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 8.0.x
+      - name: Select .NET 8 even when the runner has newer SDKs
+        run: dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
       - name: Build framework with Revit compile references
         run: dotnet build PlugHub.sln -c Release -p:RevitApiReferenceMode=NuGet -p:StagePlugHubOutput=false
       - name: Validate framework contracts
@@ -29,4 +31,5 @@ jobs:
       - name: Run startup lifecycle tests
         run: .\.tmp\revit-startup-tests\PlugHub.RevitStartup.Tests.exe
       - name: Check standalone skills and compile both guides
-        run: ./scripts/test-skills.ps1
+        # Negative fixtures intentionally leave a nonzero native exit code in the script.
+        run: pwsh -NoProfile -File ./scripts/test-skills.ps1
