@@ -96,6 +96,8 @@ namespace PlugHub.RevitStartup.Tests
             foreach (var type in new[] { "FailedStartup", "CancelledStartup", "ThrowingStartup" })
                 Require(application.Calls.Count(call => call == "-" + type) == 1, "failed initialization must clean its own partial instance once: " + type);
             Require(!application.Calls.Any(call => call.Contains("ThrowingConstructor")), "a failed constructor must have no lifecycle cleanup.");
+            Require(session.StartedIds.SequenceEqual(new[] { "success-a", "success-b", "success-c" }),
+                "failed and cancelled callbacks must not be reported as successfully started.");
             session.Stop(application);
             Require(application.Calls.Skip(application.Calls.Count - 3).SequenceEqual(new[] { "-ThrowingShutdown", "-FailedShutdown", "-SuccessA" }), "a shutdown exception/non-success must not stop remaining cleanup.");
             Require(session.Diagnostics.All(diagnostic => diagnostic.Message.Contains("stage=") && diagnostic.Message.Contains("result=") && diagnostic.Message.Contains("elapsedMs=")), "all startup/cleanup results must carry stage, outcome and duration.");
@@ -128,6 +130,12 @@ namespace PlugHub.RevitStartup.Tests
                 FeatureRibbonBuilder.OnBuild = () => Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB" }), "startup must finish before Ribbon construction independently of layout or legacy state.");
                 var entry = new ExternalApplicationEntry();
                 Require(entry.OnStartup(application) == Result.Succeeded, "framework entry must return success after synchronous initialization.");
+                var pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+                var status = HostSessionStatus.Read(installation, pid);
+                Require(status?.Find("entry")?.Started == true && status.Find("no-buttons")?.Started == true,
+                    "Manager must receive actual startup outcomes including buttonless modules.");
+                ExternalApplicationEntry.SessionStatus.RecordCommand(installation, "entry", false);
+                Require(HostSessionStatus.Read(installation, pid)?.Find("entry")?.CommandCreated == false, "command errors must be independent of startup.");
                 FrameworkRuntimeState.Refresh();
                 Require(application.Calls.Count == 2 && FrameworkRuntimeState.Current!.Composition.Features.Count == 0, "metadata refresh must not invoke the existing lifecycle again, including layout-filtered and no-button modules.");
                 FeatureRibbonBuilder.OnBuild = () =>
@@ -139,6 +147,7 @@ namespace PlugHub.RevitStartup.Tests
                 catch (InvalidOperationException exception) { Require(exception.Message == "simulated ribbon failure", "original framework failure must be preserved: " + exception.Message + "; diagnostics: " + string.Join(" / ", FrameworkRuntimeState.Current!.Diagnostics.Select(item => item.Message))); }
                 Require(application.Calls.SequenceEqual(new[] { "+SuccessA", "+SuccessB", "-SuccessB", "-SuccessA" }), "a later Ribbon failure must clean started packages in reverse order.");
                 new ExternalApplicationEntry().OnShutdown(application);
+                Require(HostSessionStatus.Read(installation, pid) == null, "a failed Ribbon build must invalidate the session.");
                 Require(application.Calls.Count == 4, "the failure cleanup must not be repeated at shutdown.");
                 Require(FrameworkRuntimeState.Current!.Diagnostics.Any(item => item.Code == "PH-STARTUP-RESULT"), "startup diagnostic must be visible in the runtime snapshot.");
             }

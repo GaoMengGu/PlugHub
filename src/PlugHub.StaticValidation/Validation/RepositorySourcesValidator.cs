@@ -145,7 +145,7 @@ namespace PlugHub.StaticValidation.Validation
             Require(primaryActionBackground.Contains("RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase)) return theme.ControlBackground") && primaryActionForeground.Contains("RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase)) return theme.TextBrush") && primaryActionBorder.Contains("RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase)) return theme.BorderBrush"), "installed repository packages must default to a passive installed label before hover.");
             Require(primaryActionStyle.Contains("RepositoryPackagePrimaryActionLabelBinding") && settingsWindow.Contains("RepositoryPackagePrimaryActionLabelConverter") && settingsWindow.Contains("\"重安装\""), "installed repository package primary action must change the button label to reinstall while hovered.");
             Require(primaryActionRunner.Contains("RepositoryPackageAction.Reinstall.ToString()") && primaryActionRunner.Contains("_packageRepositoryService.Update(BaseDirectory(), package)"), "clicking hovered installed package status must reinstall by reusing the package update replacement path.");
-            Require(uninstallActionRunner.Contains("RepositoryPackageAction.Reinstall.ToString()"), "installed packages with reinstall as primary action must still allow the separate uninstall button.");
+            Require(uninstallActionRunner.Contains("row.IsInstalled"), "installed packages with reinstall as primary action must still allow the separate uninstall button.");
             var uninstallButtonStyle = _source.MethodBody(settingsWindow, "RepositoryPackageUninstallButtonStyle");
             Require(uninstallButtonStyle.Contains("UIElement.IsMouseOverProperty") && uninstallButtonStyle.Contains("Control.BackgroundProperty, RevitUiTheme.Current.DangerBrush") && uninstallButtonStyle.Contains("Control.ForegroundProperty, RevitUiTheme.Current.AccentForegroundBrush"), "repository package uninstall hover must switch to red background with white text.");
             Require(repositoryPackageRow.Contains("Take(3)") && repositoryPackageRow.Contains("TagBadges"), "repository package row must expose at most three key chip-ready tag badges when four cannot fit.");
@@ -220,7 +220,7 @@ namespace PlugHub.StaticValidation.Validation
             Require(configurationModels.Contains("public string DisplayName { get; set; } = string.Empty;") && configurationModels.Contains("EncryptedApiKey"), "repository configuration must persist custom displayName and encrypted apiKey separately.");
             Require(repositoryArchiveSynchronizer.Contains("ResolveApiKey(repository)") && repositoryArchiveSynchronizer.Contains("SafePathSegment(address.Provider)"), "repository archive synchronizer must resolve protected credentials and use a safe short provider key for staging paths.");
             Require(repositoryArchiveSynchronizer.Contains("DownloadArchive") && repositoryArchiveSynchronizer.Contains("ReplaceCacheDirectory"), "repository archive synchronizer must atomically replace the local repository cache after a successful download.");
-            Require(settingsWindow.Contains("已同步最快云端镜像") && settingsWindow.Contains("已读取本地文件夹"), "repository source sync status must distinguish cloud mirror sync from local folder reads.");
+            Require(settingsWindow.Contains("已同步云端仓库") && settingsWindow.Contains("已读取本地文件夹"), "repository source sync status must distinguish cloud mirror sync from local folder reads.");
             Require(readme.Contains("不需要安装 Git") && readme.Contains("HTTP archive"), "README must state that repository browsing no longer requires user-installed Git.");
             Require(frameworkUpdateService.Contains("PLUGHUB_TEST_UPDATE_RELEASE_URI") && frameworkUpdateService.Contains("GitHub Test") && frameworkUpdateService.Contains("ContinueWhenNoUpdate") && frameworkUpdateService.Contains("GitHubTestPrereleaseList") && frameworkUpdateService.Contains("GetLatestTestPrerelease"), "framework update checks must support a latest-TV test update source without changing stable defaults.");
             Require(frameworkUpdateService.Contains("FrameworkUpdatePolicy.BuildCheckSources(currentVersion, _updateSources)") && frameworkUpdatePolicy.Contains("GitHubReleaseListUri"), "TV builds must delegate prerelease source ordering to FrameworkUpdatePolicy.");
@@ -239,7 +239,7 @@ namespace PlugHub.StaticValidation.Validation
             var pendingStore = _source.ReadText("src/PlugHub.Framework/Packages/PendingPackageOperationStore.cs");
             Require(pendingStore.Contains("pending-operations.json"), "pending operation store must own the pending operation file name.");
             Require(pendingStore.Contains("AddOrReplace") && pendingStore.Contains("Remove") && pendingStore.Contains("Read"), "pending operation store must read, add, and remove operations.");
-            Require(repositoryPackageRow.Contains("PendingOperation") && repositoryPackageRow.Contains("RepositoryPackageInstallState.Resolve") && repositoryPackageInstallState.Contains("已安装待重启") && repositoryPackageInstallState.Contains("isRevitHostRunning && !isInstalled && isLoadedInCurrentRuntime") && repositoryPackageInstallState.Contains("isRevitHostRunning && !isLoadedInCurrentRuntime") && settingsWindow.Contains("IsLoadedInCurrentRuntime"), "repository package status must distinguish installed, uninstalled, and pending-restart states without treating absent Revit as a loaded runtime.");
+            Require(repositoryPackageRow.Contains("PendingOperation") && repositoryPackageRow.Contains("RepositoryPackageInstallState.Resolve") && repositoryPackageInstallState.Contains("已安装待重启") && repositoryPackageInstallState.Contains("isRevitHostRunning && !isInstalled && isLoadedInCurrentRuntime") && repositoryPackageInstallState.Contains("isRevitHostRunning && !isLoadedInCurrentRuntime") && settingsWindow.Contains("HostSessionStatus.Read") && repositoryPackageRow.Contains("session?.Find"), "repository package status must distinguish installed, uninstalled, and pending-restart states without treating absent Revit as a loaded runtime.");
             var frameworkRuntime = _source.ReadText("src/PlugHub.Framework/Runtime/FrameworkRuntime.cs");
             Require(frameworkRuntime.Contains("ApplyPendingOperations"), "runtime startup must apply deferred package operations before module discovery.");
             Require(frameworkRuntime.Contains("applyPendingPackageOperations") && frameworkRuntime.Contains("Load(baseDirectory, configDirectory, true)"), "external Manager must be able to load a local runtime snapshot without applying deferred package operations while Revit is still running.");
@@ -258,7 +258,12 @@ namespace PlugHub.StaticValidation.Validation
             Require(buildScript.Contains("[switch]$UseRelativeAddinAssembly") && buildScript.Contains("PlugHub.Revit2020.dll"), "build script must support relative release addin assembly paths.");
             Require(workflow.Contains("*.pdb") && workflow.Contains("*.sigstore.json") && !workflow.Contains("Compress-Archive -Path \"dist\\Revit2020\\*\""), "release zip must exclude pdb and sigstore files.");
 
-            Require(readme.Contains("个人使用") && readme.Contains("不得商用"), "README must state the non-commercial personal-use license restriction.");
+            var license = _source.ReadText("LICENSE");
+            Require(license.Contains("SPDX-License-Identifier: LicenseRef-MITNC-1.0")
+                && license.Contains("2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.")
+                && license.Contains("Anthropic, PBC") && readme.Contains("LicenseRef-MITNC-1.0")
+                && readme.Contains("](LICENSE)") && !readme.Contains("不得商用"),
+                "README and LICENSE must consistently describe MITNC-1.0.");
         }
 
         private void ValidateRepositoryCredentialAndRedactionBehavior()

@@ -63,6 +63,7 @@
     <MakeDir Directories="$(PlugHubOutputDir)" />
     <MakeDir Directories="$(PlugHubOutputDir)\config" />
     <MakeDir Directories="$(PlugHubOutputDir)\packages" />
+    <Copy SourceFiles="..\..\LICENSE" DestinationFolder="$(PlugHubOutputDir)" />
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PlugHubOutputDir)" />
     <Copy SourceFiles="@(ReferenceCopyLocalPaths)" DestinationFolder="$(PlugHubOutputDir)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="..\..\manifests\PlugHub.addin.template" DestinationFiles="$(PlugHubOutputDir)\PlugHub.addin" />

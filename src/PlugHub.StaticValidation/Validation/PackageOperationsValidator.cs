@@ -81,7 +81,8 @@ namespace PlugHub.StaticValidation.Validation
                 Require(Directory.Exists(deleteInstall), "cancel pending delete must not remove the install directory.");
 
                 File.WriteAllText(store.PathFor(baseDirectory), "{broken json");
-                Require(store.Read(baseDirectory).Count == 0, "pending operation store must tolerate corrupted pending operation files.");
+                Require(service.ApplyPendingOperations(baseDirectory).Any(d => d.Code == "PH-PACKAGE-PENDING-QUEUE"), "a damaged queue must produce a diagnostic.");
+                Require(File.ReadAllText(store.PathFor(baseDirectory)) == "{broken json", "a damaged queue must be preserved.");
             }
             finally
             {
@@ -182,9 +183,9 @@ namespace PlugHub.StaticValidation.Validation
 
                 var directInstalledDll = Path.Combine(directInstalledDirectory, "DirectUpdate.dll");
                 File.WriteAllText(directInstalledDll, "old");
-                File.WriteAllText(Path.Combine(directInstalledDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"direct-update\",\"assembly\":\"DirectUpdate.dll\",\"type\":\"Demo.DirectUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(Path.Combine(directInstalledDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"direct-update\",\"version\":\"1.0.0\",\"assembly\":\"DirectUpdate.dll\",\"type\":\"Demo.DirectUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
                 File.WriteAllText(Path.Combine(directSourceDirectory, "DirectUpdate.dll"), "replacement");
-                File.WriteAllText(Path.Combine(directSourceDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"2.0.0\",\"modules\":[{\"id\":\"direct-update\",\"assembly\":\"DirectUpdate.dll\",\"type\":\"Demo.DirectUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(Path.Combine(directSourceDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"2.0.0\",\"modules\":[{\"id\":\"direct-update\",\"version\":\"2.0.0\",\"assembly\":\"DirectUpdate.dll\",\"type\":\"Demo.DirectUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
 
                 var directDescriptor = new PlugHub.Framework.Packages.RepositoryPackageDescriptor
                 {
@@ -212,9 +213,9 @@ namespace PlugHub.StaticValidation.Validation
 
                 var installedDll = Path.Combine(installedDirectory, "LockedUpdate.dll");
                 File.WriteAllText(installedDll, "locked");
-                File.WriteAllText(Path.Combine(installedDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"locked-update\",\"assembly\":\"LockedUpdate.dll\",\"type\":\"Demo.LockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(Path.Combine(installedDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"locked-update\",\"version\":\"1.0.0\",\"assembly\":\"LockedUpdate.dll\",\"type\":\"Demo.LockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
                 File.WriteAllText(Path.Combine(sourceDirectory, "LockedUpdate.dll"), "replacement");
-                File.WriteAllText(Path.Combine(sourceDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"2.0.0\",\"modules\":[{\"id\":\"locked-update\",\"assembly\":\"LockedUpdate.dll\",\"type\":\"Demo.LockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(Path.Combine(sourceDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"2.0.0\",\"modules\":[{\"id\":\"locked-update\",\"version\":\"2.0.0\",\"assembly\":\"LockedUpdate.dll\",\"type\":\"Demo.LockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
 
                 var descriptor = new PlugHub.Framework.Packages.RepositoryPackageDescriptor
                 {
@@ -256,10 +257,10 @@ namespace PlugHub.StaticValidation.Validation
                 var cancelUpdateManifest = Path.Combine(cancelUpdateDirectory, "packages.json");
                 File.WriteAllText(cancelUpdateDll, "locked");
                 File.WriteAllText(cancelUpdateDuplicateDll, "duplicate");
-                File.WriteAllText(cancelUpdateManifest, "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"cancel-locked-update\",\"assembly\":\"CancelLockedUpdate.dll\",\"type\":\"Demo.CancelLockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
-                File.WriteAllText(Path.Combine(cancelUpdateDuplicateDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"cancel-locked-update\",\"assembly\":\"CancelLockedUpdateDuplicate.dll\",\"type\":\"Demo.CancelLockedUpdateDuplicateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(cancelUpdateManifest, "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"cancel-locked-update\",\"version\":\"1.0.0\",\"assembly\":\"CancelLockedUpdate.dll\",\"type\":\"Demo.CancelLockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(Path.Combine(cancelUpdateDuplicateDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"1.0.0\",\"modules\":[{\"id\":\"cancel-locked-update\",\"version\":\"1.0.0\",\"assembly\":\"CancelLockedUpdateDuplicate.dll\",\"type\":\"Demo.CancelLockedUpdateDuplicateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
                 File.WriteAllText(Path.Combine(cancelUpdateSourceDirectory, "CancelLockedUpdate.dll"), "replacement");
-                File.WriteAllText(Path.Combine(cancelUpdateSourceDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"2.0.0\",\"modules\":[{\"id\":\"cancel-locked-update\",\"assembly\":\"CancelLockedUpdate.dll\",\"type\":\"Demo.CancelLockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
+                File.WriteAllText(Path.Combine(cancelUpdateSourceDirectory, "packages.json"), "{\"schemaVersion\":\"1.0\",\"version\":\"2.0.0\",\"modules\":[{\"id\":\"cancel-locked-update\",\"version\":\"2.0.0\",\"assembly\":\"CancelLockedUpdate.dll\",\"type\":\"Demo.CancelLockedUpdateModule\",\"enabled\":true,\"visible\":true,\"features\":[]}]}");
                 var cancelUpdateDescriptor = new PlugHub.Framework.Packages.RepositoryPackageDescriptor
                 {
                     RepositoryId = "test-repository",

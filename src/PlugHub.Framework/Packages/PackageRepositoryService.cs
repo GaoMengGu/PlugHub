@@ -63,7 +63,7 @@ namespace PlugHub.Framework.Packages
 
         public PackageRepositoryOperationResult CancelPendingOperation(string baseDirectory, string packageId, string moduleId)
         {
-            return _pendingLifecycle.Cancel(baseDirectory, packageId, moduleId);
+            return _pendingLifecycle.Execute(baseDirectory, () => _pendingLifecycle.Cancel(baseDirectory, packageId, moduleId));
         }
 
         public RepositoryPackageDescriptor RefreshInstallState(string baseDirectory, RepositoryPackageDescriptor package)
@@ -97,15 +97,57 @@ namespace PlugHub.Framework.Packages
 
         public PackageRepositoryOperationResult Install(string baseDirectory, RepositoryPackageDescriptor package)
         {
-            return CopyPackageToInstallRoot(baseDirectory, package, false);
+            return ChangePackage(baseDirectory, package, () => CopyPackageToInstallRoot(baseDirectory, package, false));
         }
 
         public PackageRepositoryOperationResult Update(string baseDirectory, RepositoryPackageDescriptor package)
         {
-            return CopyPackageToInstallRoot(baseDirectory, package, true);
+            return ChangePackage(baseDirectory, package, () => CopyPackageToInstallRoot(baseDirectory, package, true));
+        }
+
+        public PackageRepositoryOperationResult Downgrade(string baseDirectory, RepositoryPackageDescriptor confirmed)
+        {
+            return ChangePackage(baseDirectory, confirmed, () => CopyPackageToInstallRoot(baseDirectory, confirmed, true, true));
         }
 
         public PackageRepositoryOperationResult Uninstall(string baseDirectory, RepositoryPackageDescriptor package)
+        {
+            return ChangePackage(baseDirectory, package, () => UninstallCore(baseDirectory, package));
+        }
+
+        private PackageRepositoryOperationResult ChangePackage(string baseDirectory, RepositoryPackageDescriptor package, Func<PackageRepositoryOperationResult> change)
+        {
+            if (package == null) throw new ArgumentNullException(nameof(package));
+            return _pendingLifecycle.Execute(baseDirectory, () =>
+            {
+                var pending = _pendingLifecycle.OperationFor(baseDirectory, package.PackageId, FirstNonEmpty(package.ModuleId, package.PackageId));
+                if (!string.IsNullOrEmpty(pending) && !string.Equals(pending, "restart", StringComparison.OrdinalIgnoreCase))
+                    return PackageRepositoryOperationResult.Failed("该插件包已有待处理操作或队列不可用，请先检查队列。");
+                return change();
+            });
+        }
+
+        private PackageRepositoryOperationResult QueueLocked(string baseDirectory, PendingPackageOperation operation, string lockedFile)
+        {
+            // Persist recovery data before changing any installed manifest.
+            var root = InstalledPackagesRoot(baseDirectory);
+            operation.ManifestBackups = InstalledManifestsContainingModule(root, operation.ModuleId)
+                .Select(path => new PendingManifestBackup { ManifestPath = path, Content = File.ReadAllText(path) }).ToList();
+            _pendingLifecycle.Queue(baseDirectory, operation);
+            foreach (var backup in operation.ManifestBackups)
+            {
+                if (TryRemoveModuleFromManifest(backup.ManifestPath, operation.ModuleId, false, out _, out var error)) continue;
+                if (!PendingPackageOperationLifecycle.RestoreManifestBackups(baseDirectory, operation, out var restoreError))
+                    return PackageRepositoryOperationResult.Failed("恢复清单失败，已保留队列和备份。 " + restoreError);
+                _pendingLifecycle.Remove(baseDirectory, operation.PackageId, operation.ModuleId);
+                DeleteDirectoryQuietly(operation.StagingDirectory);
+                return PackageRepositoryOperationResult.Failed("清理清单失败，已恢复。 " + error);
+            }
+            var action = operation.Operation == "update" ? "待更新" : "待卸载";
+            return PackageRepositoryOperationResult.Succeeded("插件包已标记为" + action + "，重启 Revit 后生效。占用文件: " + lockedFile);
+        }
+
+        private PackageRepositoryOperationResult UninstallCore(string baseDirectory, RepositoryPackageDescriptor package)
         {
             if (string.IsNullOrWhiteSpace(baseDirectory)) throw new ArgumentException("Base directory is required.", nameof(baseDirectory));
             if (package == null) throw new ArgumentNullException(nameof(package));
@@ -123,17 +165,7 @@ namespace PlugHub.Framework.Packages
             {
                 if (Directory.Exists(installDirectory) && PendingPackageOperationLifecycle.TryFindLockedFile(installDirectory, out var lockedFile))
                 {
-                    var manifestBackups = new List<PendingManifestBackup>();
-                    if (!TryRemoveModuleFromInstalledManifests(installRoot, moduleId, string.Empty, manifestBackups, false, out var lockedCleanedManifests, out var lockedCleanupError))
-                    {
-                        return PackageRepositoryOperationResult.Failed("无法清理插件包清单。请关闭并重启 Revit 后重试: " + lockedCleanupError);
-                    }
-
-                    var operation = PendingPackageOperation.Delete(package.PackageId, moduleId, installDirectory);
-                    operation.ManifestBackups = manifestBackups;
-                    _pendingLifecycle.Queue(baseDirectory, operation);
-                    var queuedCleanupMessage = lockedCleanedManifests > 0 ? " 已先从 packages.json 移除插件声明。" : string.Empty;
-                    return PackageRepositoryOperationResult.Succeeded("插件包已标记为待卸载。当前 DLL 正被 Revit 占用，请重启 Revit 后自动删除: " + package.PackageId + queuedCleanupMessage + " 占用文件: " + lockedFile);
+                    return QueueLocked(baseDirectory, PendingPackageOperation.Delete(package.PackageId, moduleId, installDirectory), lockedFile);
                 }
 
                 if (!TryRemoveModuleFromInstalledManifests(installRoot, moduleId, string.Empty, out var cleanedManifests, out var cleanupError))
@@ -160,7 +192,7 @@ namespace PlugHub.Framework.Packages
             }
         }
 
-        private PackageRepositoryOperationResult CopyPackageToInstallRoot(string baseDirectory, RepositoryPackageDescriptor package, bool replaceExisting)
+        private PackageRepositoryOperationResult CopyPackageToInstallRoot(string baseDirectory, RepositoryPackageDescriptor package, bool replaceExisting, bool confirmDowngrade = false)
         {
             if (string.IsNullOrWhiteSpace(baseDirectory)) throw new ArgumentException("Base directory is required.", nameof(baseDirectory));
             if (package == null) throw new ArgumentNullException(nameof(package));
@@ -199,20 +231,30 @@ namespace PlugHub.Framework.Packages
                     return installResult;
                 }
 
-                if (replaceExisting && Directory.Exists(installDirectory) && PendingPackageOperationLifecycle.TryFindLockedFile(installDirectory, out var lockedFile))
+                // Compare the actual staged and installed versions, even when a cached UI row is stale.
+                if (IsModuleInstalled(baseDirectory, installDirectory, moduleId))
                 {
-                    var manifestBackups = new List<PendingManifestBackup>();
-                    if (!TryRemoveModuleFromInstalledManifests(installRoot, moduleId, string.Empty, manifestBackups, false, out var lockedCleanedManifests, out var lockedCleanupError))
+                    var installed = InstalledPackageVersion(baseDirectory, installDirectory, moduleId);
+                    var target = TryReadManifest(Path.Combine(stagingDirectory, DefaultPackageManifestName), out _, out var staged)
+                        ? ModuleVersion(staged, moduleId) : string.Empty;
+                    var order = PackageVersions.Compare(target, installed);
+                    var authorized = confirmDowngrade && order < 0 && package.Version == target && package.InstalledVersion == installed;
+                    if (confirmDowngrade ? !authorized : order == null || order < 0)
                     {
                         DeleteDirectoryQuietly(stagingDirectory);
-                        return PackageRepositoryOperationResult.Failed("插件包更新已暂存，但清理旧插件包清单失败。请关闭并重启 Revit 后重试: " + lockedCleanupError);
+                        return PackageRepositoryOperationResult.Failed(order == null ? "无法比较版本，请检查模块版本后重试。"
+                            : "版本已变更或需要单独确认降级，请刷新仓库后重试。");
                     }
+                }
+                else if (confirmDowngrade)
+                {
+                    DeleteDirectoryQuietly(stagingDirectory);
+                    return PackageRepositoryOperationResult.Failed("插件包已不在安装目录中。");
+                }
 
-                    var operation = PendingPackageOperation.Update(package.PackageId, moduleId, installDirectory, stagingDirectory);
-                    operation.ManifestBackups = manifestBackups;
-                    _pendingLifecycle.Queue(baseDirectory, operation);
-                    var lockedCleanupMessage = lockedCleanedManifests > 0 ? " 已先从 packages.json 移除旧插件声明。" : string.Empty;
-                    return PackageRepositoryOperationResult.Succeeded("插件包已标记为待更新。当前 DLL 正被 Revit 占用，请重启 Revit 后自动替换: " + package.PackageId + lockedCleanupMessage + " 占用文件: " + lockedFile);
+                if (replaceExisting && Directory.Exists(installDirectory) && PendingPackageOperationLifecycle.TryFindLockedFile(installDirectory, out var lockedFile))
+                {
+                    return QueueLocked(baseDirectory, PendingPackageOperation.Update(package.PackageId, moduleId, installDirectory, stagingDirectory), lockedFile);
                 }
 
                 if (Directory.Exists(installDirectory))
@@ -396,29 +438,6 @@ namespace PlugHub.Framework.Packages
 
         private bool TryRemoveModuleFromInstalledManifests(string installRoot, string moduleId, string excludedDirectory, out int cleanedManifests, out string error)
         {
-            return TryRemoveModuleFromInstalledManifests(installRoot, moduleId, excludedDirectory, null, out cleanedManifests, out error);
-        }
-
-        private bool TryRemoveModuleFromInstalledManifests(
-            string installRoot,
-            string moduleId,
-            string excludedDirectory,
-            ICollection<PendingManifestBackup>? manifestBackups,
-            out int cleanedManifests,
-            out string error)
-        {
-            return TryRemoveModuleFromInstalledManifests(installRoot, moduleId, excludedDirectory, manifestBackups, true, out cleanedManifests, out error);
-        }
-
-        private bool TryRemoveModuleFromInstalledManifests(
-            string installRoot,
-            string moduleId,
-            string excludedDirectory,
-            ICollection<PendingManifestBackup>? manifestBackups,
-            bool deleteEmptyPackageDirectories,
-            out int cleanedManifests,
-            out string error)
-        {
             cleanedManifests = 0;
             error = string.Empty;
 
@@ -431,47 +450,12 @@ namespace PlugHub.Framework.Packages
                     continue;
                 }
 
-                var originalManifest = string.Empty;
-                if (manifestBackups != null)
-                {
-                    try
-                    {
-                        originalManifest = File.ReadAllText(manifestPath);
-                    }
-                    catch (IOException ex)
-                    {
-                        error = ex.Message;
-                        return false;
-                    }
-                    catch (UnauthorizedAccessException ex)
-                    {
-                        error = ex.Message;
-                        return false;
-                    }
-                }
-
-                if (!TryRemoveModuleFromManifest(manifestPath, moduleId, deleteEmptyPackageDirectories, out var changed, out error))
-                {
+                if (!TryRemoveModuleFromManifest(manifestPath, moduleId, true, out var changed, out error))
                     return false;
-                }
-
-                if (changed)
-                {
-                    cleanedManifests++;
-                    manifestBackups?.Add(new PendingManifestBackup
-                    {
-                        ManifestPath = manifestPath,
-                        Content = originalManifest
-                    });
-                }
+                if (changed) cleanedManifests++;
             }
 
             return true;
-        }
-
-        private bool TryRemoveModuleFromManifest(string manifestPath, string moduleId, out bool changed, out string error)
-        {
-            return TryRemoveModuleFromManifest(manifestPath, moduleId, true, out changed, out error);
         }
 
         private bool TryRemoveModuleFromManifest(string manifestPath, string moduleId, bool deleteEmptyPackageDirectory, out bool changed, out string error)

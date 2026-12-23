@@ -154,7 +154,7 @@ namespace PlugHub.Framework.Packages
                     }
                 }
 
-                File.WriteAllText(manifestPath, _serializer.Serialize(root));
+                AtomicTextFile.Write(manifestPath, _serializer.Serialize(root));
                 return true;
             }
             catch (IOException ex)

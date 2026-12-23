@@ -39,6 +39,8 @@ namespace PlugHub.Manager.Settings
         {
             var state = row?.InstallState ?? string.Empty;
             if (ContainsText(state, "待重启")) return RepositoryPackageAction.None.ToString();
+            if (state == "本地版本较新") return RepositoryPackageAction.Downgrade.ToString();
+            if (state == "版本未知" || state == "队列不可用") return RepositoryPackageAction.Unavailable.ToString();
             if (ContainsText(state, "可更新")) return RepositoryPackageAction.Update.ToString();
             if (ContainsText(state, "未安装")) return RepositoryPackageAction.Install.ToString();
             if (ContainsText(state, "已安装")) return RepositoryPackageAction.Reinstall.ToString();
@@ -51,6 +53,8 @@ namespace PlugHub.Manager.Settings
             if (string.Equals(action, RepositoryPackageAction.Update.ToString(), StringComparison.OrdinalIgnoreCase)) return "有更新";
             if (string.Equals(action, RepositoryPackageAction.Reinstall.ToString(), StringComparison.OrdinalIgnoreCase)) return "已安装";
             if (string.Equals(action, RepositoryPackageAction.Uninstall.ToString(), StringComparison.OrdinalIgnoreCase)) return "已安装";
+            if (action == RepositoryPackageAction.Downgrade.ToString()) return "降级";
+            if (action == RepositoryPackageAction.Unavailable.ToString()) return "不可用";
             return "需重启";
         }
 
@@ -67,6 +71,7 @@ namespace PlugHub.Manager.Settings
                 row.Description,
                 row.Version,
                 row.InstallState,
+                row.RuntimeState,
                 row.TagsText,
                 row.CategoryText
             }.Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -119,6 +124,8 @@ namespace PlugHub.Manager.Settings
         Install,
         Update,
         Reinstall,
+        Downgrade,
+        Unavailable,
         Uninstall
     }
 }

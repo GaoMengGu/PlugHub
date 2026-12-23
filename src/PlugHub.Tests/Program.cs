@@ -21,12 +21,29 @@ using PlugHub.Manager.Maintenance;
 
 namespace PlugHub.Tests
 {
-    internal static class Program
+    internal static partial class Program
     {
-        private static int Main()
+        private static int Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--test-queue-worker")
+            {
+                var root = Environment.CurrentDirectory;
+                if (!Path.GetFileName(root).StartsWith("plughub-tests-", StringComparison.Ordinal)) return 2;
+                for (var index = 0; index < 5; index++)
+                    new PendingPackageOperationStore().AddOrReplace(root, PendingPackageOperation.Restart("worker", args[1] + "-" + index, root));
+                return 0;
+            }
             var tests = new[]
             {
+                new TestCase("queue preserves invalid and locked data", QueuePreservesUnreadableData),
+                new TestCase("queue concurrent changes are serialized", QueueConcurrentChanges),
+                new TestCase("queue updates survive independent processes", ConcurrentProcesses),
+                new TestCase("local sources use one manifest and payload basis", LocalSourcesAgree),
+                new TestCase("split DLL survives installation and settings save", SplitAssemblyRoundTrip),
+                new TestCase("version ordering and explicit downgrade", VersionOrdering),
+                new TestCase("framework bounds filter incompatible modules", CompatibilityBounds),
+                new TestCase("stale Revit session is unknown", HostSessionIdentity),
+                new TestCase("Manager distinguishes unknown and stale host versions", ManagerSessionStatus),
                 new TestCase("package manifest writer omits runtime and layout fields", PackageManifestWriterOmitsRuntimeAndLayoutFields),
                 new TestCase("configuration loader applies defaults and view preset overrides", ConfigurationLoaderAppliesDefaultsAndViewPresetOverrides),
                 new TestCase("configuration loader tolerates malformed optional json", ConfigurationLoaderToleratesMalformedOptionalJson),
@@ -55,7 +72,7 @@ namespace PlugHub.Tests
                 new TestCase("package repository service cancels locked update and restores manifest", PackageRepositoryServiceCancelsLockedUpdateAndRestoresManifest),
                 new TestCase("package repository service applies locked delete after unlock", PackageRepositoryServiceAppliesLockedDeleteAfterUnlock),
                 new TestCase("package repository service cleans duplicate module manifests", PackageRepositoryServiceCleansDuplicateModuleManifests),
-                new TestCase("package repository service drops unknown and missing staging pending operations", PackageRepositoryServiceDropsUnknownAndMissingStagingPendingOperations),
+                new TestCase("package repository service preserves unknown and missing staging pending operations", PackageRepositoryServicePreservesUnknownAndMissingStagingPendingOperations),
                 new TestCase("package repository service partially cleans duplicate multi module manifests", PackageRepositoryServicePartiallyCleansDuplicateMultiModuleManifests),
                 new TestCase("package repository service cancels locked uninstall and restores manifest", PackageRepositoryServiceCancelsLockedUninstallAndRestoresManifest),
                 new TestCase("package repository service rejects pending manifest backup path escape", PackageRepositoryServiceRejectsPendingManifestBackupPathEscape),
@@ -187,6 +204,9 @@ namespace PlugHub.Tests
             RequireContains(json, "\"modules\"");
             RequireContains(json, "\"commandType\"");
             RequireContains(json, "\"iconPath\"");
+            RequireContains(json, "\"commandAssembly\":\"bin/LegacyCommand.dll\"");
+            manifest.Modules[0].Features[0].CommandAssembly = manifest.Modules[0].Assembly;
+            RequireDoesNotContain(new PackageManifestWriter().SerializePackageManifest(manifest), "\"commandAssembly\"");
 
             foreach (var forbidden in new[]
             {
@@ -206,7 +226,6 @@ namespace PlugHub.Tests
                 "\"tags\":[\"legacy\"]",
                 "\"defaultState\"",
                 "\"commandKey\"",
-                "\"commandAssembly\"",
                 "\"buttonSize\""
             })
             {
@@ -857,7 +876,7 @@ namespace PlugHub.Tests
             }
         }
 
-        private static void PackageRepositoryServiceDropsUnknownAndMissingStagingPendingOperations()
+        private static void PackageRepositoryServicePreservesUnknownAndMissingStagingPendingOperations()
         {
             using (var temp = TempDirectory.Create())
             {
@@ -881,9 +900,9 @@ namespace PlugHub.Tests
 
                 var diagnostics = new PackageRepositoryService().ApplyPendingOperations(baseDirectory);
 
-                Require(diagnostics.Count == 1, "only unknown pending operations should produce diagnostics.");
+                Require(diagnostics.Count == 2 && diagnostics[1].Code == "PH-PACKAGE-PENDING-UPDATE", "missing staging must be diagnosed.");
                 Require(diagnostics[0].Code == "PH-PACKAGE-PENDING-UNKNOWN", "unknown pending operation diagnostic code must be stable.");
-                Require(store.Read(baseDirectory).Count == 0, "unknown and missing-staging pending operations must be removed after apply.");
+                Require(store.Read(baseDirectory).Count == 2, "preserve unknown and missing-staging pending operations for recovery.");
             }
         }
 
@@ -1851,11 +1870,14 @@ namespace PlugHub.Tests
                     "PlugHub.Framework.dll",
                     "PlugHub.Contracts.dll",
                     "PlugHub.Wpf.dll",
-                    "PlugHub.Manager.exe"
+                    "PlugHub.Manager.exe",
+                    "LICENSE",
+                    "nested/LICENSE"
                 });
 
+                WriteText(Path.Combine(installDirectory, "LICENSE"), "old license");
                 RunManagerFrameworkUpdate(zipPath, installDirectory);
-
+                Require(File.ReadAllText(Path.Combine(installDirectory, "LICENSE")) == "LICENSE", "framework update must include the root license.");
                 RequireFileMissing(Path.Combine(installDirectory, "PlugHub.Updater.pdb"));
                 RequireFileMissing(Path.Combine(installDirectory, "PlugHub.Uninstaller.pdb"));
             }

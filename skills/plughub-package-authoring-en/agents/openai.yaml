@@ -1,0 +1,4 @@
+interface:
+  display_name: "PlugHub Package Authoring"
+  short_description: "Check PlugHub, build locally, validate and copy packages"
+  default_prompt: "Use $plughub-package-authoring-en to check PlugHub installation, create and compile a Revit package locally, validate and copy it to the verified package directory, and explain user refresh."

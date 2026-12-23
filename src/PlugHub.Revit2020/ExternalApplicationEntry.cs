@@ -11,6 +11,7 @@ namespace PlugHub.Revit2020
     /// </summary>
     public sealed class ExternalApplicationEntry : IExternalApplication
     {
+        internal static readonly HostSessionStatus SessionStatus = new HostSessionStatus();
         private static readonly PackageStartupSession StartupSession = new PackageStartupSession();
 
         public Result OnStartup(UIControlledApplication application)
@@ -31,11 +32,13 @@ namespace PlugHub.Revit2020
                     application,
                     runtimeSnapshot.Configuration.ActiveView,
                     runtimeSnapshot.Composition);
+                SessionStatus.Publish(assemblyDirectory, runtimeSnapshot, StartupSession.StartedIds);
                 return Result.Succeeded;
             }
             catch
             {
                 StartupSession.Stop(application);
+                SessionStatus.Close(assemblyDirectory);
                 throw;
             }
         }
@@ -45,6 +48,7 @@ namespace PlugHub.Revit2020
             if (application == null) throw new ArgumentNullException(nameof(application));
 
             StartupSession.Stop(application);
+            SessionStatus.Close(FrameworkRuntimeState.BaseDirectory);
             return Result.Succeeded;
         }
     }

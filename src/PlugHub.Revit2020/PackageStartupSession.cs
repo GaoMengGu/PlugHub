@@ -27,6 +27,7 @@ namespace PlugHub.Revit2020
             _loadAssembly = loadAssembly ?? Net48ShadowCopyCommandAssemblyLoader.LoadAssembly;
         }
 
+        internal IEnumerable<string> StartedIds => _started.Select(pair => pair.Key);
         internal IReadOnlyList<DiagnosticMessage> Diagnostics => _diagnostics;
 
         internal void Start(UIControlledApplication application, IEnumerable<ModuleConfiguration> modules, string baseDirectory)

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using PlugHub.Framework.Packages;
+using PlugHub.Framework.Runtime;
 
 namespace PlugHub.Manager.Settings.Rows
 {
@@ -18,6 +19,7 @@ namespace PlugHub.Manager.Settings.Rows
         public string InstalledVersion { get; set; } = string.Empty;
         public string PendingOperation { get; set; } = string.Empty;
         public bool IsInstalled { get; set; }
+        public string RuntimeState { get; private set; } = string.Empty;
         public string InstallState { get; set; } = string.Empty;
         public string RepositoryDisplayName { get; set; } = string.Empty;
         public int StatusPriority { get; set; } = 90;
@@ -29,9 +31,9 @@ namespace PlugHub.Manager.Settings.Rows
         public List<string> TagBadges { get; set; } = new List<string>();
         public string Description { get; set; } = string.Empty;
 
-        public static RepositoryPackageRow FromDescriptor(RepositoryPackageDescriptor descriptor, bool isRevitHostRunning, bool isLoadedInCurrentRuntime)
+        public static RepositoryPackageRow FromDescriptor(RepositoryPackageDescriptor descriptor, bool isRevitHostRunning, HostSessionStatus? session)
         {
-            return new RepositoryPackageRow
+            var row = new RepositoryPackageRow
             {
                 RepositoryId = descriptor.RepositoryId,
                 PackageId = descriptor.PackageId,
@@ -53,8 +55,26 @@ namespace PlugHub.Manager.Settings.Rows
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .Take(3)
                     .ToList(),
-                InstallState = RepositoryPackageInstallState.Resolve(descriptor.IsInstalled, descriptor.Version, descriptor.InstalledVersion, descriptor.PendingOperation, isRevitHostRunning, isLoadedInCurrentRuntime)
             };
+            row.RefreshStatus(isRevitHostRunning, session);
+            return row;
+        }
+
+        public void RefreshStatus(bool running, HostSessionStatus? session)
+        {
+            if (!running) session = null;
+            var host = session?.Find(string.IsNullOrWhiteSpace(ModuleId) ? PackageId : ModuleId);
+            RuntimeState = session == null ? "宿主状态未知" : host?.Describe() ?? "本会话未注册";
+            var changed = false;
+            if (host != null && IsInstalled)
+            {
+                var comparison = PackageVersions.Compare(host.Version, InstalledVersion);
+                changed = comparison.HasValue && comparison.Value != 0;
+                if (!comparison.HasValue) RuntimeState += " · 会话版本无法比较";
+                else if (changed) RuntimeState += " · 会话版本 " + host.Version;
+            }
+            InstallState = RepositoryPackageInstallState.Resolve(IsInstalled, Version, InstalledVersion, PendingOperation,
+                running && session != null, host != null && !changed);
         }
 
         public RepositoryPackageDescriptor ToDescriptor()

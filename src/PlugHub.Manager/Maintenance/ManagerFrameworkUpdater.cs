@@ -109,7 +109,8 @@ namespace PlugHub.Manager.Maintenance
             }
 
             return string.Equals(Path.GetExtension(normalized), ".dll", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(normalized, InstalledManagerName, StringComparison.OrdinalIgnoreCase);
+                || string.Equals(normalized, InstalledManagerName, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(normalized, "LICENSE", StringComparison.OrdinalIgnoreCase);
         }
 
         private void DeleteStaleMaintenanceArtifacts(string installDirectory)
